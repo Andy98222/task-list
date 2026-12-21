@@ -1,0 +1,130 @@
+# Task list: lavoro da mail e Teams, raggruppato per contesto, con dispatcher verso gli agenti IA dei clienti
+
+Lista personale delle cose da fare che si compila da sola leggendo **Outlook** e **Teams**. Raggruppa le
+richieste per **contesto** (stesso argomento, anche con oggetti diversi) e da ogni contesto apre l'**agente IA
+del cliente giusto**, nella sua cartella e con i suoi sistemi SAP, riprendendo sempre la stessa sessione.
+
+Il repository contiene l'**app** (Python + una pagina web locale) e la **skill** di Claude Code che insegna
+all'assistente a usarla.
+
+## Cosa fa
+
+- **Raccoglie.** Ogni 10 minuti legge le mail nuove e le 50 conversazioni Teams più recenti (chat 1:1, di
+  gruppo e di riunione, più i messaggi dei canali in cui sei menzionato). Un'IA tiene solo il lavoro vero
+  (sviluppi, analisi, bug) e scarta newsletter, notifiche, chiacchiere, amministrazione.
+- **Raggruppa.** Ogni lavoro è un **contesto**: cliente, titolo e un prompt che riassume tutto e si aggiorna a
+  ogni elemento nuovo (mail, blocco di chat, richiesta tua, risposta di un agente). Se arriva qualcosa su un
+  contesto chiuso, si riapre. Gli screenshot di mail e chat vengono salvati e collegati.
+- **Smista (dispatcher).** «Apri agente» su un contesto apre una scheda di Windows Terminal nella cartella del
+  cliente con l'agente IA: la prima volta una sessione nuova, poi sempre la stessa, quindi ricorda tutto.
+  L'agente legge il contesto dalla Task list, sceglie il sistema SAP dal `.mcp.json` della cartella e alla fine
+  scrive l'esito nella Task list.
+- **Si pulisce.** I contesti chiusi da più di 60 giorni vanno in `archivio\archivio_AAAAMM.zip`, foto comprese.
+- **Non dipende da un fornitore.** L'IA del giro automatico e gli agenti dei clienti si configurano in
+  `config.json`: Claude Code, Codex, Gemini, Ollama o un endpoint compatibile OpenAI.
+
+## Presupposto: una cartella per cliente
+
+```
+Clienti\                          <- radice dei clienti (clienti_radice)
+├── _task-list\                   <- questo repository (il nome inizia con _ : non è un cliente)
+├── ClienteA\
+│   └── progetto-ai\              <- cartella dell'agente: .mcp.json (server SAP), CLAUDE.md, skill...
+│       └── start-claude.bat      <- facoltativo: preparazione (VPN, tunnel, bridge) prima dell'agente
+└── ClienteB\
+    └── progetto-ai\
+```
+
+Il nome della sottocartella di primo livello **è il nome del cliente**. Dentro, la cartella dell'agente si
+trova da sola: quella con il `.mcp.json` (a parità, preferisce `project-template-claude-code-cli`). Per forzarla,
+o per i clienti con un nome diverso, si usa la sezione `clienti` di `config.json`.
+
+## Requisiti
+
+- Windows 10/11 con **Outlook desktop** (lettura via COM) e **Windows Terminal** (`wt`).
+- **Python 3.11+** (solo libreria standard), **PowerShell 7** (`pwsh`).
+- Per Teams: **Node.js** e `playwright-core` (`npm install playwright-core` in questa cartella), **Microsoft
+  Edge**. L'accesso usa l'SSO dell'account Windows; se serve un'interazione, una volta sola: `node teams.js login`.
+- Almeno una CLI di IA: per esempio **Claude Code** (`claude`), autenticata. Con Claude su Windows serve anche
+  **Git for Windows** (gli hook usano `bash.exe`: il dispatcher lo trova e lo imposta da solo).
+
+## Installazione
+
+1. Clona il repository dentro la radice dei clienti, in una cartella che inizia con `_`:
+   ```
+   cd C:\...\Clienti
+   git clone <url del repository> _task-list
+   cd _task-list
+   ```
+2. Copia `config.example.json` in `config.json` e compila almeno:
+   - `utente`: nome, email, ruolo, azienda (finiscono nei prompt dell'IA e nelle istruzioni agli agenti);
+     `clienti_extra` per i clienti senza cartella (es. attività interne);
+   - `mail.inizio`: da quando leggere la posta al primo giro;
+   - `ia`: l'IA del giro automatico (default `claude -p` con Sonnet).
+3. Teams (facoltativo, `teams.attivo`): `npm install playwright-core`, poi una prova con
+   `node teams.js leggi --da 2026-01-01T00:00:00 --out prova.json`. Se risponde che serve l'accesso:
+   `node teams.js login`.
+4. Giro automatico ogni 10 minuti: `pwsh -File installa_pianificazione.ps1` (attività pianificata `TaskDaMail`).
+5. Pagina: doppio clic su `task.bat` → http://127.0.0.1:8765
+6. Skill per Claude Code: copia `skill/task-list` in `%USERPROFILE%\.claude\skills\task-list` e nel suo
+   `SKILL.md` sostituisci `<CARTELLA_TASK_LIST>` con il percorso di questa cartella.
+7. Memoria degli accessi ai clienti: `python task.py clienti` (elenca cartella, modo di avvio e server SAP che
+   ha trovato per ogni cliente).
+
+Test: `python -m unittest tests.test_tutto` (non toccano Outlook, Teams né l'IA vera).
+
+## Uso
+
+| Cosa | Come |
+|---|---|
+| vedere i contesti, prompt, elementi e foto | pagina (`task.bat`) o `python task.py lista` / `mostra <rif>` |
+| aprire o riprendere l'agente di un contesto | «Apri agente» nella pagina, o `python task.py lavora <rif> [--richiesta "..."]` |
+| far lavorare l'agente senza finestra | `python task.py lavora <rif> --fondo` (la risposta finisce nel contesto) |
+| richiesta libera al dispatcher | `python task.py invia "controlla la nota 1234567 per ClienteA" --lancia` |
+| chiudere / riaprire / annotare | `completa <rif> --note "..."`, `riapri <rif>`, `nota <rif> "..."` |
+| correggere i raggruppamenti | `sposta`, `unisci`, `proponi-unioni` |
+
+Elenco completo dei comandi e regole per gli agenti: [AGENTI.md](AGENTI.md).
+
+## Clienti con un `start-claude.bat`
+
+Se un cliente ha bisogno di preparazione prima dell'agente (VPN, tunnel, bridge), il dispatcher passa dal suo
+`start-claude.bat`, a patto che il bat contenga l'aggancio in [esempi/aggancio-start-claude.bat](esempi/aggancio-start-claude.bat):
+due righe prima del lancio dell'agente e il menu saltato quando è definita `TASKLIST_AGENTE`. Avviato a mano il
+bat funziona come prima.
+
+## Cambiare IA
+
+- **Giro automatico** (`ia` in `config.json`): `tipo: "cli"` con il comando che legge il prompt da stdin
+  (esempi pronti in `ia._esempi`: codex, gemini, ollama) oppure `tipo: "openai"` con `url`, `modello` e la
+  variabile d'ambiente della chiave. La risposta è JSON, validata in Python.
+- **Agenti dei clienti** (`agenti`): per ogni fornitore i comandi `nuovo`, `riprendi`, `fondo_nuovo`, `fondo`,
+  con i segnaposto `{sessione}` `{nome}` `{istruzione}` `{dir_tasklist}`. `agente_default` sceglie quello
+  usato; `--agente` lo cambia per un avvio. Claude è verificato; i modelli di Codex e Gemini sono da provare.
+
+## Dati e privacy
+
+Restano tutti sul PC, nella cartella dell'app, e sono esclusi da git (`.gitignore`): `config.json`, `task.db`,
+`accessi.json`, `allegati\`, `sessioni\`, `archivio\`, `aggiorna.log`. Il profilo Edge di Teams (cookie di
+sessione) sta in `%LOCALAPPDATA%\task-mail\profilo-teams`, fuori dalle cartelle sincronizzate. I testi di mail e
+chat vengono inviati all'IA configurata in `ia`: scegline una ammessa per quei dati.
+
+Prima di aprire un agente Claude, il dispatcher approva i server MCP del `.mcp.json` della cartella del cliente
+(`enabledMcpjsonServers` in `.claude/settings.local.json`), così la sessione parte senza domande: tieni in quel
+`.mcp.json` solo i sistemi che l'agente può usare. Le istruzioni all'agente dicono di usare la produzione solo in
+lettura, salvo tua richiesta esplicita.
+
+## Struttura
+
+| File | Ruolo |
+|---|---|
+| `aggiorna.py` | giro automatico: mail + Teams → IA → contesti; archiviazione |
+| `estrai_mail.ps1`, `teams.js` | lettura di Outlook (COM) e Teams (Edge headless, API chat) |
+| `raggruppa.py`, `prompt_assegna.md`, `prompt_contesto.md` | assegnazione ai contesti e riscrittura del prompt |
+| `ia.py` | chiamata all'IA, indipendente dal fornitore |
+| `db.py` | archivio SQLite (contesti, elementi, allegati, sessioni) |
+| `dispatcher.py` | apertura degli agenti nelle cartelle dei clienti, memoria degli accessi |
+| `task.py` | riga di comando |
+| `server.py`, `index.html`, `task.bat` | pagina web locale |
+| `skill/task-list/SKILL.md` | skill di Claude Code |
+| `docs/DESIGN.md` | scelte di progetto |

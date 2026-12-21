@@ -1,0 +1,15 @@
+# dati personali e di lavoro: restano sul PC
+config.json
+task.db
+task.db-*
+accessi.json
+aggiorna.log
+allegati/
+sessioni/
+archivio/
+backup/
+profilo-teams/
+*.tmp
+__pycache__/
+node_modules/
+package-lock.json

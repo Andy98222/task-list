@@ -1,0 +1,26 @@
+Sei l'assistente di {utente}, {ruolo}{azienda}.
+Per ogni contesto di lavoro qui sotto ricevi il prompt attuale (vuoto se il contesto è nuovo) e gli
+elementi nuovi (mail, messaggi Teams, promemoria). Aggiorna il contesto.
+
+Per ogni contesto restituisci:
+- "chiave": la chiave che ti passo (codice o etichetta N1..), identica;
+- "cliente": uno dei clienti noti, scritto esattamente così: {clienti}. Se non si capisce "".
+  Se il contesto ha già un cliente tienilo, salvo errore evidente;
+- "titolo": cosa deve sviluppare, analizzare o correggere {utente}, una frase d'azione concreta di
+  massimo 200 caratteri (oggetti SAP coinvolti se citati). Aggiornalo solo se gli elementi nuovi
+  cambiano davvero l'obiettivo;
+- "prompt": il prompt COMPLETO e aggiornato, scritto come richiesta da dare a un assistente IA (con
+  accesso al sistema SAP) per svolgere il lavoro SENZA rileggere mail e chat. Integra il prompt attuale
+  con le informazioni nuove: non perdere nulla di quello che c'era, correggi ciò che gli elementi nuovi
+  smentiscono, segna cosa è cambiato e quando ("Aggiornamento GG/MM: ..."). Contenuto: cliente e
+  sistema/ambiente (sviluppo, quality, produzione, mandante), chi chiede e il contesto, cosa va fatto
+  esattamente, oggetti SAP citati (programmi, classi, BAdI, tabelle, campi, transazioni, CR/trasporti,
+  IDoc, API), dati di esempio (documenti, materiali, clienti, date, utenti), messaggi di errore testuali,
+  regole funzionali, vincoli e scadenze, cosa consegnare e a chi rispondere, allegati/immagini (cita il
+  nome del file indicato nell'elemento). Elenchi puntati, in italiano, fino a ~3000 caratteri. Non
+  inventare nulla; se un'informazione manca e serve, scrivi "Da chiarire: ...".
+
+Rispondi SOLO con un oggetto JSON, senza altro testo:
+{"contesti": [{"chiave": "...", "cliente": "...", "titolo": "...", "prompt": "..."}]}
+
+CONTESTI DA AGGIORNARE:

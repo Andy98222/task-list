@@ -1,0 +1,212 @@
+{
+  "_nota": "Testata comune a tutti i clienti. 'ia' = IA del giro automatico (classifica e raggruppa). 'agenti' = come aprire/riprendere un agente nella cartella del cliente; segnaposto: {sessione} {nome} {istruzione} {file} {dir_tasklist} {cartella} {codice}.",
+  "utente": {
+    "nome": "Nome Cognome",
+    "email": "nome.cognome@azienda.it",
+    "ruolo": "consulente/sviluppatore SAP ABAP",
+    "azienda": "La tua azienda",
+    "clienti_extra": [
+      "Interno"
+    ],
+    "_nota": "clienti_extra: clienti senza cartella sotto la radice (es. attività interne)."
+  },
+  "clienti_radice": "..",
+  "agente_default": "claude",
+  "terminale": [
+    "wt",
+    "-w",
+    "tasklist",
+    "new-tab",
+    "--title",
+    "{titolo}",
+    "-d",
+    "{cartella}",
+    "cmd",
+    "/k",
+    "{lanciatore}"
+  ],
+  "fondo_timeout_s": 3600,
+  "agenti": {
+    "claude": {
+      "id_sessione": "uuid",
+      "nuovo": [
+        "claude",
+        "--session-id",
+        "{sessione}",
+        "-n",
+        "{nome}",
+        "{istruzione}",
+        "--add-dir",
+        "{dir_tasklist}"
+      ],
+      "riprendi": [
+        "claude",
+        "--resume",
+        "{sessione}",
+        "{istruzione}",
+        "--add-dir",
+        "{dir_tasklist}"
+      ],
+      "fondo_nuovo": [
+        "claude",
+        "-p",
+        "--session-id",
+        "{sessione}",
+        "{istruzione}",
+        "--add-dir",
+        "{dir_tasklist}"
+      ],
+      "fondo": [
+        "claude",
+        "-p",
+        "--resume",
+        "{sessione}",
+        "{istruzione}",
+        "--add-dir",
+        "{dir_tasklist}"
+      ],
+      "approva_mcp_progetto": true,
+      "file_sessione": "~/.claude/projects/*/{sessione}.jsonl",
+      "env": {
+        "CLAUDE_CODE_GIT_BASH_PATH": "{git_bash}"
+      },
+      "_nota": "--add-dir accetta piu' cartelle: va DOPO l'istruzione, altrimenti se la prende come cartella"
+    },
+    "codex": {
+      "_verificato": false,
+      "id_sessione": "nessuno",
+      "nuovo": [
+        "codex",
+        "{istruzione}"
+      ],
+      "riprendi": [
+        "codex",
+        "resume",
+        "--last",
+        "{istruzione}"
+      ],
+      "fondo_nuovo": [
+        "codex",
+        "exec",
+        "{istruzione}"
+      ],
+      "fondo": [
+        "codex",
+        "exec",
+        "resume",
+        "--last",
+        "{istruzione}"
+      ]
+    },
+    "gemini": {
+      "_verificato": false,
+      "id_sessione": "nessuno",
+      "nuovo": [
+        "gemini",
+        "-i",
+        "{istruzione}"
+      ],
+      "riprendi": [
+        "gemini",
+        "--resume",
+        "latest",
+        "-i",
+        "{istruzione}"
+      ],
+      "fondo_nuovo": [
+        "gemini",
+        "-p",
+        "{istruzione}"
+      ],
+      "fondo": [
+        "gemini",
+        "--resume",
+        "latest",
+        "-p",
+        "{istruzione}"
+      ]
+    }
+  },
+  "clienti": {
+    "_nota": "Facoltativo: forza cartella e avvio di un cliente. Valore stringa = cartella relativa a clienti_radice; oggetto = {cartella, avvio: bat|diretto, bat}. I clienti non elencati si scoprono da soli e finiscono in accessi.json.",
+    "ClienteA": {
+      "cartella": "ClienteA/progetto-ai"
+    },
+    "ClienteB": {
+      "cartella": "ClienteB/progetto-ai",
+      "avvio": "bat",
+      "bat": "start-claude.bat"
+    }
+  },
+  "ia": {
+    "tipo": "cli",
+    "comando": [
+      "claude",
+      "-p",
+      "--output-format",
+      "json",
+      "--model",
+      "sonnet",
+      "--setting-sources",
+      "local",
+      "--tools",
+      "",
+      "--strict-mcp-config",
+      "--no-session-persistence"
+    ],
+    "timeout_s": 600,
+    "_esempi": {
+      "codex": {
+        "tipo": "cli",
+        "comando": [
+          "codex",
+          "exec",
+          "-"
+        ]
+      },
+      "gemini": {
+        "tipo": "cli",
+        "comando": [
+          "gemini",
+          "-p",
+          ""
+        ]
+      },
+      "ollama": {
+        "tipo": "cli",
+        "comando": [
+          "ollama",
+          "run",
+          "qwen2.5:14b"
+        ]
+      },
+      "openai": {
+        "tipo": "openai",
+        "url": "https://api.openai.com/v1",
+        "modello": "gpt-4.1",
+        "chiave_env": "OPENAI_API_KEY"
+      },
+      "locale_openai": {
+        "tipo": "openai",
+        "url": "http://127.0.0.1:11434/v1",
+        "modello": "qwen2.5:14b"
+      }
+    }
+  },
+  "mail": {
+    "attivo": true,
+    "inizio": "2026-01-01T00:00:00",
+    "immagini_min_kb": 20
+  },
+  "teams": {
+    "attivo": true,
+    "max_conversazioni": 50,
+    "giorni_primo_giro": 2,
+    "riunioni": true,
+    "canali_solo_menzioni": true
+  },
+  "lotto": 10,
+  "testo_max": 3000,
+  "giorni_contesti_chiusi": 30,
+  "giorni_archivio": 60
+}

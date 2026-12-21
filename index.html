@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Task list</title>
+<style>
+  :root { --bordo:#d9dde3; --testo:#1f2933; --tenue:#6b7785; --acc:#2563eb; --ok:#15803d; }
+  * { box-sizing: border-box; }
+  body { font: 14px/1.4 "Segoe UI", system-ui, sans-serif; color: var(--testo); margin: 0; background: #f6f7f9; }
+  header { padding: 16px 24px; background: #fff; border-bottom: 1px solid var(--bordo); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  h1 { font-size: 18px; margin: 0 16px 0 0; }
+  input, select { font: inherit; padding: 6px 8px; border: 1px solid var(--bordo); border-radius: 6px; background: #fff; }
+  #testo { width: 280px; }
+  #conta { color: var(--tenue); margin-left: auto; }
+  main { padding: 16px 24px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--bordo); }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--bordo); text-align: left; vertical-align: top; }
+  th { background: #eef1f5; position: sticky; top: 0; cursor: pointer; user-select: none; white-space: nowrap; }
+  th.ord::after { content: " ▲"; color: var(--acc); }
+  th.ord.desc::after { content: " ▼"; }
+  td.data { white-space: nowrap; color: var(--tenue); }
+  td.ogg { color: var(--tenue); max-width: 280px; }
+  td.task { min-width: 320px; }
+  td.chk { text-align: center; }
+  input[type=checkbox] { width: 18px; height: 18px; cursor: pointer; }
+  tr.fatto td.task { text-decoration: line-through; color: var(--tenue); }
+  tr.fatto td.dc { color: var(--ok); font-weight: 600; }
+  .cli { display: inline-block; padding: 1px 8px; border-radius: 10px; background: #e8eefc; color: #1e40af; font-size: 12px; }
+  #err { color: #b91c1c; }
+  td.cod { font-family: Consolas, monospace; color: var(--tenue); white-space: nowrap; }
+  td.note textarea { width: 220px; min-height: 38px; font: inherit; font-size: 13px; padding: 4px 6px;
+    border: 1px solid transparent; border-radius: 4px; background: transparent; resize: vertical; }
+  td.note textarea:hover, td.note textarea:focus { border-color: var(--bordo); background: #fff; }
+  td.note textarea.salvato { border-color: var(--ok); }
+  button.pr { font: inherit; font-size: 12px; padding: 2px 8px; border: 1px solid var(--bordo); border-radius: 4px;
+    background: #fff; cursor: pointer; white-space: nowrap; }
+  button.pr:hover { border-color: var(--acc); color: var(--acc); }
+  details { margin-top: 4px; }
+  details summary { cursor: pointer; color: var(--acc); font-size: 12px; }
+  details pre { white-space: pre-wrap; font: 12px/1.4 Consolas, monospace; background: #f6f7f9;
+    padding: 8px; border-radius: 4px; margin: 4px 0 0; max-width: 640px; }
+  .fonte { display: inline-block; padding: 0 6px; border-radius: 8px; font-size: 11px; background: #eef1f5; color: var(--tenue); }
+  .fonte.teams { background: #ede9fe; color: #5b21b6; }
+  .fonte.mail { background: #e0f2fe; color: #075985; }
+  .el { border-left: 3px solid var(--bordo); padding: 4px 8px; margin: 6px 0; font-size: 13px; }
+  .el .testa { color: var(--tenue); }
+  .el pre { max-width: 760px; }
+  .thumbs img { max-height: 90px; margin: 4px 6px 0 0; border: 1px solid var(--bordo); border-radius: 4px; }
+  .num { color: var(--tenue); font-size: 12px; white-space: nowrap; }
+  input.rich { width: 320px; font-size: 12px; padding: 2px 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Task list</h1>
+  <input id="testo" type="search" placeholder="Cerca in contesto, cliente, prompt, note…">
+  <select id="cliente"><option value="">Tutti i clienti</option></select>
+  <select id="stato">
+    <option value="aperto">Aperti</option>
+    <option value="completato">Completati</option>
+    <option value="">Tutti</option>
+  </select>
+  <span id="err"></span>
+  <span id="conta"></span>
+</header>
+<main>
+<table>
+  <thead><tr>
+    <th data-k="codice">Cod.</th>
+    <th data-k="ultima">Ultimo</th>
+    <th data-k="cliente">Cliente</th>
+    <th data-k="titolo">Contesto</th>
+    <th data-k="n_elementi">El.</th>
+    <th data-k="stato">Fatto</th>
+    <th data-k="data_completamento">Completato il</th>
+    <th data-k="note">Note</th>
+  </tr></thead>
+  <tbody id="righe"></tbody>
+</table>
+</main>
+<script>
+let dati = [], ordK = "ultima", ordDesc = true;
+const aperti = new Set(), dettagli = {};
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+async function carica() {
+  try {
+    const r = await fetch("/api/contesti", {cache: "no-store"});
+    dati = await r.json();
+    $("err").textContent = "";
+    for (const k of aperti) delete dettagli[k];
+    aggiornaClienti();
+    disegna();
+  } catch (e) { $("err").textContent = "Server non raggiungibile: lancia task.bat"; }
+}
+
+function aggiornaClienti() {
+  const sel = $("cliente"), cur = sel.value;
+  const cl = [...new Set(dati.map(d => d.cliente).filter(Boolean))].sort();
+  sel.innerHTML = '<option value="">Tutti i clienti</option>' + cl.map(c => `<option>${esc(c)}</option>`).join("");
+  sel.value = cl.includes(cur) ? cur : "";
+}
+
+function htmlDettaglio(d) {
+  const det = dettagli[d.codice];
+  if (!det) { caricaDettaglio(d.codice); return '<div class="num">caricamento…</div>'; }
+  return `<button class="pr" data-lavora="${esc(d.codice)}">Apri agente</button>
+    <input class="rich" data-rich="${esc(d.codice)}" placeholder="richiesta per l'agente (facoltativa)">
+    <button class="pr" data-copia="${esc(d.codice)}">Copia prompt</button>
+    <pre>${esc(det.prompt || "(nessun prompt)")}</pre>
+    ${det.elementi.map(e => `<div class="el">
+      <div class="testa"><span class="fonte ${esc(e.fonte)}">${esc(e.fonte)}</span> #${e.id} ${esc(e.data)} · ${esc(e.mittente)} · ${esc(e.oggetto)}
+        ${e.link ? ` · <a href="${esc(e.link)}" target="_blank">apri</a>` : ""}</div>
+      ${e.testo ? `<details><summary>testo</summary><pre>${esc(e.testo)}</pre></details>` : ""}
+      ${e.allegati.length ? `<div class="thumbs">${e.allegati.map(a => `<a href="/${esc(a.file)}" target="_blank"><img src="/${esc(a.file)}" alt="${esc(a.nome)}"></a>`).join("")}</div>` : ""}
+    </div>`).join("")}`;
+}
+
+async function caricaDettaglio(cod) {
+  const r = await fetch("/api/contesti/" + encodeURIComponent(cod), {cache: "no-store"});
+  if (r.ok) { dettagli[cod] = await r.json(); disegna(); }
+}
+
+function disegna() {
+  const t = $("testo").value.toLowerCase(), c = $("cliente").value, s = $("stato").value;
+  const vis = dati.filter(d =>
+    (!c || d.cliente === c) && (!s || d.stato === s) &&
+    (!t || [d.titolo, d.cliente, d.note, d.codice, d.prompt].join(" ").toLowerCase().includes(t)));
+  vis.sort((a, b) => {
+    const x = a[ordK] ?? "", y = b[ordK] ?? "";
+    const r = typeof x === "number" ? x - y : String(x).localeCompare(String(y), "it");
+    return ordDesc ? -r : r;
+  });
+  $("righe").innerHTML = vis.map(d => `
+    <tr class="${d.stato === "completato" ? "fatto" : ""}">
+      <td class="cod">${esc(d.codice)}</td>
+      <td class="data">${esc(d.ultima || d.creato)}</td>
+      <td>${d.cliente ? `<span class="cli">${esc(d.cliente)}</span>` : ""}</td>
+      <td class="task">${esc(d.titolo)}
+        <details data-cod="${esc(d.codice)}" ${aperti.has(d.codice) ? "open" : ""}><summary>Prompt ed elementi</summary>
+          ${aperti.has(d.codice) ? htmlDettaglio(d) : ""}</details></td>
+      <td class="num">${d.n_elementi}${d.n_allegati ? ` · ${d.n_allegati} img` : ""}</td>
+      <td class="chk"><input type="checkbox" data-cod="${esc(d.codice)}" ${d.stato === "completato" ? "checked" : ""}></td>
+      <td class="data dc">${esc(d.data_completamento)}</td>
+      <td class="note"><textarea data-nota="${esc(d.codice)}" placeholder="note…">${esc(d.note)}</textarea></td>
+    </tr>`).join("");
+  $("conta").textContent = `${vis.length} di ${dati.length} contesti`;
+  document.querySelectorAll("th").forEach(th => {
+    th.classList.toggle("ord", th.dataset.k === ordK);
+    th.classList.toggle("desc", th.dataset.k === ordK && ordDesc);
+  });
+}
+
+async function salva(body) {
+  const r = await fetch("/api/contesti", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body)});
+  if (!r.ok) throw new Error((await r.json()).errore);
+  const riga = await r.json();
+  const i = dati.findIndex(d => d.codice === riga.codice); if (i >= 0) dati[i] = riga;
+  return riga;
+}
+
+$("righe").addEventListener("toggle", e => {
+  const det = e.target; if (!det.dataset || !det.dataset.cod) return;
+  if (det.open && !aperti.has(det.dataset.cod)) { aperti.add(det.dataset.cod); disegna(); }
+  else if (!det.open && aperti.has(det.dataset.cod)) { aperti.delete(det.dataset.cod); }
+}, true);
+
+$("righe").addEventListener("focusout", async e => {
+  const ta = e.target; if (!ta.dataset || !ta.dataset.nota) return;
+  const d = dati.find(x => x.codice === ta.dataset.nota);
+  if (!d || (d.note || "") === ta.value) return;
+  try { await salva({codice: d.codice, note: ta.value}); ta.classList.add("salvato"); setTimeout(() => ta.classList.remove("salvato"), 1200); }
+  catch (err) { $("err").textContent = "Nota non salvata: " + err.message; }
+});
+
+$("righe").addEventListener("click", async e => {
+  const l = e.target.closest("button[data-lavora]");
+  if (l) {
+    const cod = l.dataset.lavora, rich = document.querySelector(`input[data-rich="${cod}"]`);
+    let body = {codice: cod, richiesta: rich ? rich.value : ""};
+    let r = await fetch("/api/lavora", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    if (r.status === 409) {
+      const cli = prompt((await r.json()).errore + "\n\nCliente (nome della cartella in Clienti):");
+      if (!cli) return;
+      body.cliente = cli;
+      r = await fetch("/api/lavora", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    }
+    const j = await r.json();
+    if (!r.ok) { $("err").textContent = "Agente non avviato: " + j.errore; return; }
+    l.textContent = (j.modo === "riprendi" ? "Ripreso" : "Avviato") + " ✓"; if (rich) rich.value = "";
+    setTimeout(() => l.textContent = "Apri agente", 2500);
+    return;
+  }
+  const b = e.target.closest("button[data-copia]"); if (!b) return;
+  await navigator.clipboard.writeText((dettagli[b.dataset.copia] || {}).prompt || "");
+  b.textContent = "Copiato ✓"; setTimeout(() => b.textContent = "Copia prompt", 1500);
+});
+
+$("righe").addEventListener("change", async e => {
+  const cb = e.target; if (cb.type !== "checkbox") return;
+  cb.disabled = true;
+  try { await salva({codice: cb.dataset.cod, completato: cb.checked}); disegna(); }
+  catch (err) { cb.checked = !cb.checked; $("err").textContent = "Salvataggio non riuscito: " + err.message; }
+  cb.disabled = false;
+});
+
+document.querySelectorAll("th").forEach(th => th.addEventListener("click", () => {
+  if (ordK === th.dataset.k) ordDesc = !ordDesc; else { ordK = th.dataset.k; ordDesc = /data|ultima|n_/.test(th.dataset.k); }
+  disegna();
+}));
+["testo", "cliente", "stato"].forEach(id => $(id).addEventListener("input", disegna));
+
+carica();
+// ricarica ogni 60 s, ma non mentre scrivi una nota
+setInterval(() => { if (!(document.activeElement && document.activeElement.dataset && document.activeElement.dataset.nota)) carica(); }, 60000);
+</script>
+</body>
+</html>
