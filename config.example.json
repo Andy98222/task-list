@@ -35,6 +35,8 @@
         "{sessione}",
         "-n",
         "{nome}",
+        "--remote-control",
+        "{nome}",
         "{istruzione}",
         "--add-dir",
         "{dir_tasklist}"
@@ -43,6 +45,8 @@
         "claude",
         "--resume",
         "{sessione}",
+        "--remote-control",
+        "{nome}",
         "{istruzione}",
         "--add-dir",
         "{dir_tasklist}"
@@ -70,7 +74,7 @@
       "env": {
         "CLAUDE_CODE_GIT_BASH_PATH": "{git_bash}"
       },
-      "_nota": "--add-dir accetta piu' cartelle: va DOPO l'istruzione, altrimenti se la prende come cartella"
+      "_nota": "--add-dir accetta piu' cartelle: va DOPO l'istruzione. --remote-control {nome}: la sessione si controlla anche da claude.ai/code o dall'app Claude (togli le due voci per disattivarlo)"
     },
     "codex": {
       "_verificato": false,

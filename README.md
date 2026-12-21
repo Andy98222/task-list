@@ -19,6 +19,8 @@ all'assistente a usarla.
   cliente con l'agente IA: la prima volta una sessione nuova, poi sempre la stessa, quindi ricorda tutto.
   L'agente legge il contesto dalla Task list, sceglie il sistema SAP dal `.mcp.json` della cartella e alla fine
   scrive l'esito nella Task list.
+  Con Claude la sessione parte con **Remote Control**: se l'agente ti fa una domanda puoi rispondere anche da
+  claude.ai/code o dall'app Claude sul telefono, dove compare con il codice e il titolo del contesto.
 - **Si pulisce.** I contesti chiusi da più di 60 giorni vanno in `archivio\archivio_AAAAMM.zip`, foto comprese.
 - **Non dipende da un fornitore.** L'IA del giro automatico e gli agenti dei clienti si configurano in
   `config.json`: Claude Code, Codex, Gemini, Ollama o un endpoint compatibile OpenAI.
