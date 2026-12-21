@@ -146,7 +146,7 @@
       "--output-format",
       "json",
       "--model",
-      "sonnet",
+      "opus",
       "--setting-sources",
       "local",
       "--tools",

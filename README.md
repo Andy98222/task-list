@@ -60,7 +60,7 @@ o per i clienti con un nome diverso, si usa la sezione `clienti` di `config.json
    - `utente`: nome, email, ruolo, azienda (finiscono nei prompt dell'IA e nelle istruzioni agli agenti);
      `clienti_extra` per i clienti senza cartella (es. attività interne);
    - `mail.inizio`: da quando leggere la posta al primo giro;
-   - `ia`: l'IA del giro automatico (default `claude -p` con Sonnet).
+   - `ia`: l'IA del giro automatico (default `claude -p` con Opus).
 3. Teams (facoltativo, `teams.attivo`): `npm install playwright-core`, poi una prova con
    `node teams.js leggi --da 2026-01-01T00:00:00 --out prova.json`. Se risponde che serve l'accesso:
    `node teams.js login`.
