@@ -10,6 +10,7 @@ import ia
 
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
 AZIONI = {"scarta", "esistente", "nuovo"}
+NOTE_MAX = 8000             # delle note lunghe l'IA riceve la parte finale, la piu' recente
 
 
 def clienti_noti(cfg, cartella=CARTELLA):
@@ -115,6 +116,7 @@ def riscrivi(gruppi, attuali, cfg_ia=None, esegui=None, cartella=CARTELLA, testo
         c = attuali.get(ch)
         blocchi.append({"chiave": ch, "cliente": c["cliente"] if c else "",
                         "titolo": c["titolo"] if c else "", "prompt_attuale": c["prompt"] if c else "",
+                        "decisioni": c["decisioni"] if c else "", "note": c["note"][-NOTE_MAX:] if c else "",
                         "valori_attuali": _valori(c),
                         "elementi_nuovi": [_vista_elemento(i, e, testo_max) for i, e in enumerate(els)]})
     prompt = _leggi("prompt_contesto.md", cartella, cfg) + json.dumps(blocchi, ensure_ascii=False, indent=0)

@@ -12,6 +12,7 @@ cartella. Non modificare mai `task.db` a mano.
 
 In breve:
 - `lista`, `mostra <rif>`, `completa <rif> --note "..."`, `nota`, `riapri` per gestire i contesti;
+- `decidi <rif> "..."` registra ciò che l'utente ha stabilito: vale più di prompt e note e l'IA non lo cambia;
 - `lista` è ordinata per priorità (calcolata da mail, Teams e prompt) e mostra la percentuale;
 - `avanza <rif> --fase analisi|sviluppo|test|quality --motivo "prova" --fonte sap` registra la fase conclusa
   (25, 60, 85, 100%): usalo dopo aver controllato in SAP, ogni volta che una fase si conclude;

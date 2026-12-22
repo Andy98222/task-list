@@ -5,6 +5,7 @@
   python task.py completa <rif> [--note "cosa e' stato fatto"]
   python task.py riapri <rif>
   python task.py nota <rif> "testo" [--sostituisci]
+  python task.py decidi <rif> "decisione" [--sostituisci]    resta anche quando l'IA riscrive il prompt
   python task.py avanza <rif> --fase nessuna|analisi|sviluppo|test|quality|auto --motivo "prova" [--fonte sap]
   python task.py verifica <rif> | --tutti            l'agente del cliente legge lo stato in SAP (sola lettura)
   python task.py priorita <rif> alta|media|bassa|auto
@@ -76,6 +77,8 @@ def stampa_tutto(con, c, cartella):
         " FISSATA A MANO" if x["fase_manuale"] else ""))
     if x["priorita"]:
         print("priorita': %s%s" % (x["priorita"], " - " + x["priorita_motivo"] if x["priorita_motivo"] else ""))
+    if c["decisioni"]:
+        print("\n--- DECISIONI (valgono piu' di prompt e note) ---\n%s" % c["decisioni"])
     print("\n--- PROMPT ---\n%s" % (c["prompt"] or "(assente)"))
     print("\n--- NOTE ---\n%s" % (c["note"] or "(nessuna)"))
     print("\n--- ELEMENTI ---")
@@ -113,6 +116,10 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
     p.add_argument("rif")
     p.add_argument("testo")
     p.add_argument("--sostituisci", action="store_true")
+    p = sub.add_parser("decidi")
+    p.add_argument("rif")
+    p.add_argument("testo")
+    p.add_argument("--sostituisci", action="store_true", help="cancella le decisioni precedenti")
     p = sub.add_parser("avanza")
     p.add_argument("rif")
     p.add_argument("--fase", required=True, choices=list(avanzamento.FASI) + ["auto"])
@@ -201,6 +208,12 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
             c = trova(con, args.rif)
             c = db.aggiungi_nota(con, c["codice"], args.testo, args.sostituisci, oggi)
             print("Nota salvata su %s:\n%s" % (c["codice"], c["note"]))
+        elif args.cmd == "decidi":
+            if not args.testo.strip():
+                raise SystemExit("serve il testo della decisione")
+            c = trova(con, args.rif)
+            c = db.aggiungi_decisione(con, c["codice"], args.testo, args.sostituisci, oggi)
+            print("Decisioni di %s:\n%s" % (c["codice"], c["decisioni"]))
         elif args.cmd == "avanza":
             c = trova(con, args.rif)
             if args.fase not in ("auto", "nessuna") and not args.motivo:
@@ -317,7 +330,7 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
             righe = db.lista(con, "tutti")
             cols = ["codice", "cliente", "titolo", "stato", "data_completamento", "creato", "ultima",
                     "priorita", "priorita_motivo", "percentuale", "fase", "fase_motivo", "scadenza",
-                    "n_elementi", "n_allegati", "note", "prompt"]
+                    "n_elementi", "n_allegati", "decisioni", "note", "prompt"]
             with open(args.out, "w", encoding="utf-8-sig", newline="") as f:
                 w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
                 w.writeheader()

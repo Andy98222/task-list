@@ -65,6 +65,7 @@
   details summary { cursor: pointer; color: var(--acc); font-size: 12px; }
   details pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 Consolas, monospace; background: var(--sup2);
     padding: 10px 12px; border-radius: 10px; margin: 6px 0 0; max-width: 640px; }
+  details pre.dec { background: var(--ok-f); color: var(--testo); }
   .fonte { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; background: var(--sup2); color: var(--tenue); }
   .fonte.teams { background: var(--viola-f); color: var(--viola); }
   .fonte.mail { background: var(--cielo-f); color: var(--cielo); }
@@ -231,6 +232,7 @@ function htmlDettaglio(d) {
   return `<button class="pr" data-lavora="${esc(d.codice)}">Apri agente</button>
     <input class="rich" data-rich="${esc(d.codice)}" placeholder="richiesta per l'agente (facoltativa)">
     <button class="pr" data-copia="${esc(d.codice)}">Copia prompt</button>
+    ${det.decisioni ? `<pre class="dec"><b>Decisioni</b>\n${esc(det.decisioni)}</pre>` : ""}
     <pre>${esc(det.prompt || "(nessun prompt)")}</pre>
     ${det.elementi.map(e => `<div class="el">
       <div class="testa"><span class="fonte ${esc(e.fonte)}">${esc(e.fonte)}</span> #${e.id} ${esc(e.data)} · ${esc(e.mittente)} · ${esc(e.oggetto)}
@@ -324,7 +326,8 @@ $("righe").addEventListener("click", async e => {
     return;
   }
   const b = e.target.closest("button[data-copia]"); if (!b) return;
-  await navigator.clipboard.writeText((dettagli[b.dataset.copia] || {}).prompt || "");
+  const det = dettagli[b.dataset.copia] || {};
+  await navigator.clipboard.writeText((det.decisioni ? `DECISIONI PRESE (valgono più del resto)\n${det.decisioni}\n\n` : "") + (det.prompt || ""));
   b.textContent = "Copiato ✓"; setTimeout(() => b.textContent = "Copia prompt", 1500);
 });
 

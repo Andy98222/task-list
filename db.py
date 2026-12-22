@@ -71,10 +71,14 @@ def codice(seme):
     return hashlib.sha1(seme.encode("utf-8")).hexdigest()[:6]
 
 
+# decisioni: cio' che l'utente ha stabilito. Le scrive solo `decidi`: l'IA le legge e non le cambia
+COLONNE_AGGIUNTE = dict(avanzamento.COLONNE, decisioni="TEXT NOT NULL DEFAULT ''")
+
+
 def _migra(con):
-    """Aggiunge a contesti le colonne di avanzamento e priorita' (database creati prima della v3)."""
+    """Aggiunge a contesti le colonne nate dopo la prima versione."""
     ci_sono = {r["name"] for r in con.execute("PRAGMA table_info(contesti)")}
-    for nome, tipo in avanzamento.COLONNE.items():
+    for nome, tipo in COLONNE_AGGIUNTE.items():
         if nome not in ci_sono:
             try:
                 con.execute("ALTER TABLE contesti ADD COLUMN %s %s" % (nome, tipo))
@@ -172,7 +176,7 @@ def nuovo_contesto(con, seme, cliente="", titolo="", prompt="", quando=None):
 
 
 def aggiorna_contesto(con, cod, **campi):
-    ammessi = {"cliente", "titolo", "prompt", "note", "stato", "data_completamento"} | set(avanzamento.COLONNE)
+    ammessi = {"cliente", "titolo", "prompt", "note", "stato", "data_completamento"} | set(COLONNE_AGGIUNTE)
     campi = {k: v for k, v in campi.items() if k in ammessi}
     campi["aggiornato"] = adesso()
     sets = ",".join("%s=?" % k for k in campi)
@@ -234,6 +238,16 @@ def aggiungi_nota(con, cod, testo, sostituisci=False, oggi=None):
     oggi = oggi or dt.date.today().isoformat()
     note = testo if sostituisci or not c["note"] else c["note"].rstrip() + "\n[" + oggi + "] " + testo
     return aggiorna_contesto(con, cod, note=note)
+
+
+def aggiungi_decisione(con, cod, testo, sostituisci=False, oggi=None):
+    """Una riga datata per decisione; sostituisci: riparte da questa sola (le vecchie non valgono piu')."""
+    c = contesto(con, cod)
+    if not c:
+        raise KeyError(cod)
+    riga = "- [%s] %s" % (oggi or dt.date.today().isoformat(), " ".join(testo.split()))
+    prima = "" if sostituisci else c["decisioni"]
+    return aggiorna_contesto(con, cod, decisioni=prima + "\n" + riga if prima else riga)
 
 
 def lista(con, stato="aperto", cliente=None, cerca=None):
@@ -322,7 +336,7 @@ def sposta_elemento(con, eid, cod_dest, cartella=CARTELLA):
 
 
 def unisci(con, cod_da, cod_in, cartella=CARTELLA):
-    """Sposta tutti gli elementi di cod_da in cod_in, unisce le note e cancella cod_da."""
+    """Sposta tutti gli elementi di cod_da in cod_in, unisce note e decisioni e cancella cod_da."""
     a, b = contesto(con, cod_da), contesto(con, cod_in)
     if not a or not b:
         raise KeyError(cod_da if not a else cod_in)
@@ -332,6 +346,8 @@ def unisci(con, cod_da, cod_in, cartella=CARTELLA):
     if a["note"]:
         aggiorna_contesto(con, cod_in, note=(b["note"] + "\n" if b["note"] else "") +
                           "[da %s] %s" % (cod_da, a["note"]))
+    if a["decisioni"]:
+        aggiorna_contesto(con, cod_in, decisioni="\n".join(x for x in (b["decisioni"], a["decisioni"]) if x))
     con.execute("DELETE FROM contesti WHERE id=?", (a["id"],))
     vecchia = os.path.join(cartella, "allegati", cod_da)
     if os.path.isdir(vecchia) and not os.listdir(vecchia):

@@ -234,6 +234,9 @@ def scrivi_istruzioni(con, cod, acc, richiesta, cartella=CARTELLA, sola_lettura=
              % (tp, cod),
              "Quando finisci, o se ti fermi, registra l'esito nella Task list:",
              '  python "%s" nota %s "cosa è stato fatto / cosa manca"' % (tp, cod),
+             "Se %s decide qualcosa che vale per il resto del lavoro (una regola, una scelta, una soluzione scartata), "
+             "registralo subito: le decisioni restano anche quando il prompt viene riscritto." % chi,
+             '  python "%s" decidi %s "decisione in una frase"' % (tp, cod),
              '  python "%s" completa %s --note "..."   (solo se %s conferma che è chiuso)' % (tp, cod, chi),
              "Attenzione: `completa` chiude anche questa sessione, circa 20 secondi dopo che hai finito di rispondere. "
              "Usalo come ultimo comando, quando non resta altro da fare.", ""]
@@ -250,6 +253,8 @@ def scrivi_istruzioni(con, cod, acc, richiesta, cartella=CARTELLA, sola_lettura=
               % (chi, chi), ""]
     if richiesta:
         righe += ["## Richiesta di adesso", richiesta, ""]
+    if c["decisioni"]:
+        righe += ["## Decisioni prese (valgono più di prompt e note)", c["decisioni"], ""]
     righe += ["## Prompt del contesto", c["prompt"] or "(vuoto)", ""]
     if c["note"]:
         righe += ["## Note", c["note"], ""]

@@ -371,6 +371,68 @@ class TestServer(Base):
 
 
 
+class TestDecisioni(Base):
+    def setUp(self):
+        super().setUp()
+        with db.apri(self.db) as con:
+            self.cod = db.nuovo_contesto(con, "s", "ClienteA", "Titolo", "prompt vecchio")["codice"]
+
+    def aggiornamento(self):
+        """Arriva una mail sul contesto -> il blocco che l'IA riceve per riscrivere il prompt."""
+        finta = IAFinta([("esistente", self.cod)])
+        self.giro([mail(1, "novita'")], finta)
+        return json.loads(finta.chiamate[-1].split("CONTESTI DA AGGIORNARE:")[1])[0]
+
+    def test_l_ia_riceve_note_e_decisioni(self):
+        self.cli("nota", self.cod, "verificato: la vista e' in SM30")
+        self.cli("decidi", self.cod, "il numero e' il totale, originale compreso")
+        b = self.aggiornamento()
+        self.assertIn("verificato: la vista e' in SM30", b["note"])
+        self.assertIn("il numero e' il totale, originale compreso", b["decisioni"])
+
+    def test_note_lunghe_tiene_le_piu_recenti(self):
+        self.cli("nota", self.cod, "INIZIO" + "x" * 20000 + "FINE")
+        note = self.aggiornamento()["note"]
+        self.assertLess(len(note), 9000)
+        self.assertTrue(note.endswith("FINE"))
+        self.assertNotIn("INIZIO", note)
+
+    def test_le_decisioni_restano_dopo_l_aggiornamento(self):
+        self.cli("decidi", self.cod, "prima")
+        self.cli("decidi", self.cod, "seconda")
+        self.aggiornamento()
+        with db.apri(self.db) as con:
+            c = db.contesto(con, self.cod)
+        self.assertNotEqual(c["prompt"], "prompt vecchio")
+        self.assertEqual([r.split("] ")[1] for r in c["decisioni"].splitlines()], ["prima", "seconda"])
+
+    def test_sostituisci_e_testo_vuoto(self):
+        self.cli("decidi", self.cod, "sbagliata")
+        with self.assertRaises(SystemExit):
+            self.cli("decidi", self.cod, "  ")
+        self.cli("decidi", self.cod, "giusta", "--sostituisci")
+        out = self.cli("mostra", self.cod)
+        self.assertNotIn("sbagliata", out)
+        self.assertLess(out.index("giusta"), out.index("--- PROMPT ---"))
+
+    def test_unisci_conserva_le_decisioni(self):
+        with db.apri(self.db) as con:
+            altro = db.nuovo_contesto(con, "altro", "ClienteA", "Altro")["codice"]
+        self.cli("decidi", altro, "dall'altro")
+        self.cli("decidi", self.cod, "di questo")
+        self.cli("unisci", altro, self.cod, "--senza-ia")
+        with db.apri(self.db) as con:
+            d = db.contesto(con, self.cod)["decisioni"]
+        self.assertIn("dall'altro", d)
+        self.assertIn("di questo", d)
+
+    def test_db_vecchio_senza_colonna(self):
+        with db.apri(self.db) as con:
+            con.execute("ALTER TABLE contesti DROP COLUMN decisioni")
+        with db.apri(self.db) as con:
+            self.assertEqual(db.contesto(con, self.cod)["decisioni"], "")
+
+
 import dispatcher  # noqa: E402
 
 
@@ -417,6 +479,14 @@ class TestDispatcher(Base):
         self.assertIn("arc1-DEV", testo)
         self.assertIn("analizza", testo)
         self.assertEqual(self.lanci[0][0], ["wt", r1["lanciatore"]])
+
+    def test_file_dell_agente_con_le_decisioni_prima_del_prompt(self):
+        with db.apri(self.dbp) as con:
+            db.aggiungi_decisione(con, self.cod, "solo copie")
+        with open(self.lavora(self.cod)["istruzioni"], encoding="utf-8") as f:
+            testo = f.read()
+        self.assertLess(testo.index("solo copie"), testo.index("fai X"))
+        self.assertIn("decidi " + self.cod, testo)
 
     def test_bat_del_cliente(self):
         r = self.lavora(self.codb)
