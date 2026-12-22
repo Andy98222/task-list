@@ -16,6 +16,7 @@ import aggiorna  # noqa: E402
 import db  # noqa: E402
 import ia  # noqa: E402
 import server  # noqa: E402
+import sicurezza  # noqa: E402
 import task as taskcli  # noqa: E402
 
 CFG = {"ia": {"tipo": "cli", "comando": ["finta"]}, "mail": {"attivo": True}, "teams": {"attivo": True},
@@ -34,7 +35,7 @@ class IAFinta:
         if "CONTESTI DA AGGIORNARE" in prompt:
             blocchi = json.loads(prompt.split("CONTESTI DA AGGIORNARE:")[1])
             return "Ecco:\n```json\n" + json.dumps({"contesti": [
-                {"chiave": b["chiave"], "cliente": "ACME", "titolo": "Titolo " + b["chiave"],
+                {"chiave": b["chiave"], "cliente": "ClienteA", "titolo": "Titolo " + b["chiave"],
                  "prompt": (b["prompt_attuale"] + " | " if b["prompt_attuale"] else "") +
                  "+".join(e["oggetto"] for e in b["elementi_nuovi"])} for b in blocchi]}) + "\n```"
         return json.dumps({"elementi": [{"n": n, "azione": a, "contesto": c} for n, (a, c) in
@@ -43,24 +44,24 @@ class IAFinta:
 
 def mail(i, oggetto, allegati=()):
     return {"fonte": "mail", "rif": "M%d" % i, "data": "2026-12-2%d 10:00" % (i % 10),
-            "data_iso": "2026-12-2%dT10:00:00" % (i % 10), "mittente": "Cliente", "email": "x@et.it",
+            "data_iso": "2026-12-2%dT10:00:00" % (i % 10), "mittente": "Cliente", "email": "x@clientea.it",
             "oggetto": oggetto, "testo": "corpo", "link": "", "allegati": list(allegati)}
 
 
 class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
-        for f in ("prompt_assegna.md", "prompt_contesto.md", "index.html"):
+        for f in ("prompt_assegna.md", "prompt_contesto.md", "prompt_segnali.md", "prompt_valuta.md", "index.html"):
             shutil.copy(os.path.join(QUI, f), self.dir)
         self.db = os.path.join(self.dir, "task.db")
 
     def tearDown(self):
         shutil.rmtree(self.dir, ignore_errors=True)
 
-    def giro(self, elementi, ia_finta, teams=None):
+    def giro(self, elementi, ia_finta, teams=None, valutatori=()):
         return aggiorna.giro(self.dir, CFG, estrai_m=lambda *a: list(elementi),
                              estrai_t=lambda *a: ("2026-12-21T12:00:00", list(teams or [])),
-                             esegui=ia_finta, dbpath=self.db)
+                             esegui=ia_finta, dbpath=self.db, valutatori=list(valutatori))
 
     def cli(self, *argv):
         out = io.StringIO()
@@ -161,10 +162,102 @@ class TestGiro(Base):
         def rotto(*a):
             raise RuntimeError("Teams giu'")
         aggiorna.giro(self.dir, CFG, estrai_m=lambda *a: [mail(1, "x")], estrai_t=rotto,
-                      esegui=IAFinta([("nuovo", "N1")]), dbpath=self.db)
+                      esegui=IAFinta([("nuovo", "N1")]), dbpath=self.db, valutatori=[])
         with db.apri(self.db) as con:
             self.assertEqual(len(db.lista(con, "tutti")), 1)
             self.assertEqual(db.leggi_stato(con, "ultimo_teams"), "")
+
+
+class ValutatoreFinto:
+    nome = "finto"
+
+    def __init__(self, sospetti):
+        self.sospetti, self.visti = sospetti, []
+
+    def valuta(self, elementi):
+        self.visti.append([e["oggetto"] for e in elementi])
+        return {i: ["dominio strano"] for i, e in enumerate(elementi) if e["oggetto"] in self.sospetti}
+
+
+class TestSicurezza(Base):
+    def test_link_disattivati_e_safelinks(self):
+        t = sicurezza.disattiva("vedi https://evil.example.com/x?a=1 e http://a.b/")
+        self.assertEqual(t, "vedi hxxps://evil[.]example[.]com/x?a=1 e hxxp://a[.]b/")
+        sl = "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fphish.xyz%2Flogin&data=1"
+        self.assertEqual(sicurezza.dominio(sl), "phish.xyz")
+        self.assertEqual(sicurezza.link_di("a " + sl + "."), ["https://phish.xyz/login"])
+
+    def test_sospetta_in_quarantena_le_altre_con_link_disattivati(self):
+        img = os.path.join(self.dir, "img.png")
+        with open(img, "wb") as fh:
+            fh.write(b"\x89PNG")
+        m1 = dict(mail(1, "Fattura scaduta", [img]), testo="paga su https://pay.strano.xyz/f")
+        m2 = dict(mail(2, "CR 12"), testo="specifiche su https://clientea.it/doc")
+        f = IAFinta([("nuovo", "N1")])
+        st = self.giro([m1, m2], f, valutatori=[ValutatoreFinto({"Fattura scaduta"})])
+        self.assertEqual(st["nuovi"], 1)
+        self.assertNotIn("strano", "".join(f.chiamate))           # la sospetta non arriva all'IA
+        self.assertFalse(os.path.exists(img))
+        with db.apri(self.db) as con:
+            q = db.quarantena(con)
+            self.assertEqual([x["oggetto"] for x in q], ["Fattura scaduta"])
+            self.assertEqual(q[0]["motivi"], ["finto: dominio strano"])
+            self.assertIn("hxxps://pay[.]strano[.]xyz/f", q[0]["testo"])
+            self.assertEqual(db.visti(con, ["M1"]), {"M1"})
+            el = db.elementi(con, db.lista(con, "tutti")[0]["codice"])
+            self.assertEqual(el[0]["testo"], "specifiche su hxxps://clientea[.]it/doc")
+
+    def test_teams_non_valutato(self):
+        v = ValutatoreFinto({"Chat"})
+        t = dict(mail(5, "Chat", []), fonte="teams", rif="teams:1", testo="https://x.y/")
+        self.giro([], IAFinta([("nuovo", "N1")]), teams=[t], valutatori=[v])
+        self.assertEqual(v.visti, [])
+        with db.apri(self.db) as con:
+            self.assertEqual(db.quarantena(con), [])
+            self.assertEqual(db.elementi(con, db.lista(con, "tutti")[0]["codice"])[0]["testo"], "https://x.y/")
+
+    def test_valutatore_in_errore_non_scrive(self):
+        class Rotto:
+            nome = "rotto"
+
+            def valuta(self, el):
+                raise RuntimeError("IA giu'")
+        with self.assertRaises(RuntimeError):
+            self.giro([mail(1, "x")], IAFinta([("nuovo", "N1")]), valutatori=[Rotto()])
+        with db.apri(self.db) as con:
+            self.assertEqual((db.lista(con, "tutti"), db.visti(con, ["M1"])), ([], set()))
+
+    def test_valutatore_ia(self):
+        shutil.copy(os.path.join(QUI, "prompt_sicurezza.md"), self.dir)
+        cfg = dict(CFG, utente={"email": "io@azienda.it"})
+        prompts = []
+
+        def esegui(c, p):
+            prompts.append(p)
+            el = json.loads(p.split("MAIL:")[1])
+            return json.dumps({"elementi": [{"n": e["n"], "sospetto": "xyz" in e["dominio_mittente"],
+                                             "motivi": ["dominio .xyz"]} for e in el]})
+        v = sicurezza.ValutatoreIA({"tipo": "ia"}, cfg, self.dir, esegui)
+        interno = dict(mail(1, "interna"), email="collega@azienda.it",
+                       testo="https://azienda.sharepoint.com/x")
+        self.assertEqual(v.valuta([interno]), {})                  # tutto fidato: nessuna chiamata
+        self.assertEqual(prompts, [])
+        strana = dict(mail(2, "Microsoft 365"), email="admin@m1crosoft-support.xyz",
+                      testo="accedi https://login.m1crosoft-support.xyz/a")
+        self.assertEqual(v.valuta([interno, strana]), {1: ["dominio .xyz"]})
+        self.assertIn("hxxps://login[.]m1crosoft-support[.]xyz/a", prompts[0])
+        self.assertNotIn("https://login.m1crosoft", prompts[0])
+        self.assertNotIn('"n": 0', prompts[0].split("MAIL:")[1])
+
+    def test_cli_quarantena(self):
+        with db.apri(self.db) as con:
+            db.metti_in_quarantena(con, dict(mail(1, "Phish"), motivi=["ia: dominio strano"]))
+        out = self.cli("quarantena")
+        self.assertIn("Phish", out)
+        self.assertIn("ia: dominio strano", out)
+        self.assertIn("Eliminato", self.cli("quarantena", "--elimina", "1"))
+        with db.apri(self.db) as con:
+            self.assertEqual(db.quarantena(con), [])
 
 
 class TestComandi(Base):
@@ -196,10 +289,10 @@ class TestComandi(Base):
             self.assertEqual(len(db.elementi(con, c)), 1)
 
     def test_aggiungi_manuale(self):
-        out = self.cli("aggiungi", "--task", "Controllare coda PS4", "--cliente", "ACME")
+        out = self.cli("aggiungi", "--task", "Controllare coda", "--cliente", "ClienteA")
         self.assertIn("Aggiunto", out)
         with db.apri(self.db) as con:
-            self.assertEqual(db.lista(con)[0]["cliente"], "ACME")
+            self.assertEqual(db.lista(con)[0]["cliente"], "ClienteA")
 
     def test_rif_ambiguo(self):
         self.prepara()

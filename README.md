@@ -15,6 +15,13 @@ all'assistente a usarla.
 - **Raggruppa.** Ogni lavoro è un **contesto**: cliente, titolo e un prompt che riassume tutto e si aggiorna a
   ogni elemento nuovo (mail, blocco di chat, richiesta tua, risposta di un agente). Se arriva qualcosa su un
   contesto chiuso, si riapre. Gli screenshot di mail e chat vengono salvati e collegati.
+- **Dice da cosa partire.** La lista è ordinata per **priorità**, calcolata da scadenza, urgenza e risposte attese
+  che l'IA ricava da mail, Teams e prompt: le scadenze salgono da sole e ogni valore ha il suo motivo.
+- **Mostra a che punto è.** Ogni sviluppo ha una **percentuale** legata all'ultima fase conclusa: analisi 25,
+  sviluppo 60, test 85, rilascio in quality 100. La registra l'agente dopo aver controllato in SAP, oppure
+  `python task.py verifica`, che fa leggere lo stato in SAP senza modificare nulla. Priorità e fase si possono
+  fissare a mano dalla pagina.
+- **Controlla le mail.** I link diventano non cliccabili e le mail sospette finiscono in quarantena.
 - **Smista (dispatcher).** «Apri agente» su un contesto apre una scheda di Windows Terminal nella cartella del
   cliente con l'agente IA: la prima volta una sessione nuova, poi sempre la stessa, quindi ricorda tutto.
   L'agente legge il contesto dalla Task list, sceglie il sistema SAP dal `.mcp.json` della cartella e alla fine
@@ -73,7 +80,7 @@ o per i clienti con un nome diverso, si usa la sezione `clienti` di `config.json
 7. Memoria degli accessi ai clienti: `python task.py clienti` (elenca cartella, modo di avvio e server SAP che
    ha trovato per ogni cliente).
 
-Test: `python -m unittest tests.test_tutto` (non toccano Outlook, Teams né l'IA vera).
+Test: `python -m unittest discover -s tests` (non toccano Outlook, Teams né l'IA vera).
 
 ## Uso
 
@@ -83,6 +90,8 @@ Test: `python -m unittest tests.test_tutto` (non toccano Outlook, Teams né l'IA
 | aprire o riprendere l'agente di un contesto | «Apri agente» nella pagina, o `python task.py lavora <rif> [--richiesta "..."]` |
 | far lavorare l'agente senza finestra | `python task.py lavora <rif> --fondo` (la risposta finisce nel contesto) |
 | richiesta libera al dispatcher | `python task.py invia "controlla la nota 1234567 per ClienteA" --lancia` |
+| aggiornare l'avanzamento leggendo SAP | `verifica <rif>` o `verifica --tutti` (sola lettura) |
+| registrare una fase / fissare la priorità | `avanza <rif> --fase test --motivo "..."`, `priorita <rif> alta` |
 | chiudere / riaprire / annotare | `completa <rif> --note "..."`, `riapri <rif>`, `nota <rif> "..."` |
 | correggere i raggruppamenti | `sposta`, `unisci`, `proponi-unioni` |
 
@@ -123,10 +132,13 @@ lettura, salvo tua richiesta esplicita.
 | `aggiorna.py` | giro automatico: mail + Teams → IA → contesti; archiviazione |
 | `estrai_mail.ps1`, `teams.js` | lettura di Outlook (COM) e Teams (Edge headless, API chat) |
 | `raggruppa.py`, `prompt_assegna.md`, `prompt_contesto.md` | assegnazione ai contesti e riscrittura del prompt |
+| `avanzamento.py`, `prompt_segnali.md`, `prompt_valuta.md` | percentuale e priorità dei contesti |
+| `sicurezza.py`, `prompt_sicurezza.md` | link disattivati e quarantena delle mail sospette |
+| `processi.py` | stato e chiusura degli agenti aperti |
 | `ia.py` | chiamata all'IA, indipendente dal fornitore |
 | `db.py` | archivio SQLite (contesti, elementi, allegati, sessioni) |
 | `dispatcher.py` | apertura degli agenti nelle cartelle dei clienti, memoria degli accessi |
 | `task.py` | riga di comando |
 | `server.py`, `index.html`, `task.bat` | pagina web locale |
 | `skill/task-list/SKILL.md` | skill di Claude Code |
-| `docs/DESIGN.md` | scelte di progetto |
+| `docs/DESIGN.md`, `docs/DESIGN_v3_avanzamento.md` | scelte di progetto |

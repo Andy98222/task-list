@@ -1,4 +1,5 @@
-"""Un giro: mail Outlook + Teams -> IA (raggruppa per contesto) -> task.db. Pianificato ogni 10 minuti."""
+"""Un giro: mail Outlook + Teams -> sicurezza (link disattivati, sospette in quarantena) -> IA (raggruppa
+per contesto) -> task.db. Pianificato ogni 10 minuti."""
 import datetime as dt
 import json
 import logging
@@ -12,6 +13,7 @@ import tempfile
 import db
 import ia
 import raggruppa
+import sicurezza
 
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -60,7 +62,7 @@ def estrai_teams(cartella, da, tmp, cfg_t):
 
 
 def giro(cartella=CARTELLA, cfg=None, estrai_m=estrai_mail, estrai_t=estrai_teams, esegui=None,
-         dbpath=None):
+         dbpath=None, valutatori=None):
     cfg = cfg or ia.config(cartella)
     dbpath = dbpath or _p(cartella, "task.db")
     tmp = tempfile.mkdtemp(prefix="taskmail_")
@@ -89,8 +91,17 @@ def giro(cartella=CARTELLA, cfg=None, estrai_m=estrai_mail, estrai_t=estrai_team
         nuovi = [e for e in elementi if e["rif"] not in gia and not escludi(e)]
         esclusi = [e for e in elementi if e["rif"] not in gia and escludi(e)]
         nuovi.sort(key=lambda e: e["data_iso"])
-        logging.info("mail da %s, Teams da %s: %d elementi nuovi (%d esclusi)", da_mail, da_teams,
-                     len(nuovi), len(esclusi))
+        nuovi, sospetti = sicurezza.filtra(nuovi, cfg, cartella, esegui, valutatori)
+        logging.info("mail da %s, Teams da %s: %d elementi nuovi (%d esclusi, %d in quarantena)", da_mail,
+                     da_teams, len(nuovi), len(esclusi), len(sospetti))
+        for e in sospetti:
+            logging.warning("quarantena: %s <%s> %s -- %s", e.get("mittente"), e.get("email"),
+                            e.get("oggetto", "")[:80], "; ".join(e["motivi"])[:300])
+            for a in e.get("allegati") or []:          # immagini di una mail sospetta: via subito
+                try:
+                    os.remove(a)
+                except OSError:
+                    pass
 
         tot = {"scartati": 0, "nuovi": 0, "aggiornati": 0, "riaperti": 0}
         lotto = cfg.get("lotto", 10)
@@ -102,6 +113,9 @@ def giro(cartella=CARTELLA, cfg=None, estrai_m=estrai_mail, estrai_t=estrai_team
             logging.info("lotto %d: %s", i // lotto + 1, st)
         with db.apri(dbpath) as con:
             db.segna_visti(con, esclusi)
+            for e in sospetti:
+                db.metti_in_quarantena(con, e)
+            db.segna_visti(con, sospetti)
             for k, v in nuovo_stato.items():
                 db.scrivi_stato(con, k, v)
         return tot

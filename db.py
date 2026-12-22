@@ -8,6 +8,8 @@ import shutil
 import sqlite3
 import zipfile
 
+import avanzamento
+
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
 DB = os.path.join(CARTELLA, "task.db")
 
@@ -41,6 +43,19 @@ CREATE TABLE IF NOT EXISTS allegati (
   file TEXT NOT NULL,               -- percorso relativo alla cartella, es. allegati/abc123/x.png
   nome TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS quarantena (
+  id INTEGER PRIMARY KEY,
+  rif TEXT NOT NULL UNIQUE,
+  fonte TEXT NOT NULL,
+  data TEXT NOT NULL,
+  data_iso TEXT NOT NULL DEFAULT '',
+  mittente TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '',
+  oggetto TEXT NOT NULL DEFAULT '',
+  testo TEXT NOT NULL DEFAULT '',   -- con i link gia' disattivati
+  motivi TEXT NOT NULL DEFAULT '[]',-- JSON: ["valutatore: motivo", ...]
+  creato TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS visti (rif TEXT PRIMARY KEY, fonte TEXT NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS stato (chiave TEXT PRIMARY KEY, valore TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_el_ctx ON elementi(contesto_id);
@@ -56,6 +71,18 @@ def codice(seme):
     return hashlib.sha1(seme.encode("utf-8")).hexdigest()[:6]
 
 
+def _migra(con):
+    """Aggiunge a contesti le colonne di avanzamento e priorita' (database creati prima della v3)."""
+    ci_sono = {r["name"] for r in con.execute("PRAGMA table_info(contesti)")}
+    for nome, tipo in avanzamento.COLONNE.items():
+        if nome not in ci_sono:
+            try:
+                con.execute("ALTER TABLE contesti ADD COLUMN %s %s" % (nome, tipo))
+            except sqlite3.OperationalError as e:      # aggiunta nel frattempo da un altro processo
+                if "duplicate column" not in str(e):
+                    raise
+
+
 @contextlib.contextmanager
 def apri(path=DB):
     con = sqlite3.connect(path, timeout=30)
@@ -63,6 +90,7 @@ def apri(path=DB):
     con.execute("PRAGMA foreign_keys = ON")
     con.execute("PRAGMA journal_mode = WAL")
     con.executescript(SCHEMA)
+    _migra(con)
     try:
         yield con
         con.commit()
@@ -101,6 +129,31 @@ def segna_visti(con, elementi):
                     [(e["rif"], e["fonte"], oggi) for e in elementi])
 
 
+# ---------- quarantena (elementi sospetti: niente IA, niente agenti, niente immagini) ----------
+
+def metti_in_quarantena(con, e):
+    con.execute("INSERT OR IGNORE INTO quarantena(rif,fonte,data,data_iso,mittente,email,oggetto,testo,motivi,creato) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (e["rif"], e["fonte"], e["data"], e.get("data_iso", ""), e.get("mittente", ""), e.get("email", ""),
+                 e.get("oggetto", ""), e.get("testo", ""), json.dumps(e.get("motivi") or [], ensure_ascii=False),
+                 adesso()))
+
+
+def quarantena(con):
+    return [dict(r, motivi=json.loads(r["motivi"])) for r in
+            con.execute("SELECT * FROM quarantena ORDER BY data DESC, id DESC")]
+
+
+def togli_da_quarantena(con, qid):
+    """-> l'elemento (senza immagini), pronto per il giro normale; None se non c'e'."""
+    r = con.execute("SELECT * FROM quarantena WHERE id=?", (qid,)).fetchone()
+    if not r:
+        return None
+    con.execute("DELETE FROM quarantena WHERE id=?", (qid,))
+    e = {k: r[k] for k in ("rif", "fonte", "data", "data_iso", "mittente", "email", "oggetto", "testo")}
+    return dict(e, link="", allegati=[])
+
+
 # ---------- contesti ----------
 
 def contesto(con, cod):
@@ -119,7 +172,7 @@ def nuovo_contesto(con, seme, cliente="", titolo="", prompt="", quando=None):
 
 
 def aggiorna_contesto(con, cod, **campi):
-    ammessi = {"cliente", "titolo", "prompt", "note", "stato", "data_completamento"}
+    ammessi = {"cliente", "titolo", "prompt", "note", "stato", "data_completamento"} | set(avanzamento.COLONNE)
     campi = {k: v for k, v in campi.items() if k in ammessi}
     campi["aggiornato"] = adesso()
     sets = ",".join("%s=?" % k for k in campi)
@@ -133,6 +186,45 @@ def imposta_completato(con, cod, completato, oggi=None):
     oggi = oggi or dt.date.today().isoformat()
     return aggiorna_contesto(con, cod, stato="completato" if completato else "aperto",
                              data_completamento=oggi if completato else "")
+
+
+def imposta_fase(con, cod, fase, motivo="", fonte="agente", tipo=None):
+    """fonte 'manuale' fissa la fase: gli aggiornamenti dell'IA non la cambiano finche' non si passa 'auto'.
+    -> (contesto, True se la fase e' stata scritta)"""
+    c = contesto(con, cod)
+    if not c:
+        raise KeyError(cod)
+    if fase == "auto":
+        return aggiorna_contesto(con, cod, fase_manuale=0), True
+    if fase not in avanzamento.FASI:
+        raise ValueError("fase non valida: %s" % fase)
+    if fonte not in avanzamento.FONTI:
+        raise ValueError("fonte non valida: %s" % fonte)
+    if c["fase_manuale"] and fonte != "manuale":
+        return c, False
+    campi = {"fase": fase, "fase_motivo": motivo, "fase_fonte": fonte, "fase_data": adesso(),
+             "fase_manuale": int(fonte == "manuale")}
+    if tipo:
+        if tipo not in avanzamento.TIPI:
+            raise ValueError("tipo non valido: %s" % tipo)
+        campi["tipo"] = tipo
+    return aggiorna_contesto(con, cod, **campi), True
+
+
+def imposta_priorita(con, cod, livello):
+    if livello not in avanzamento.LIVELLI + ("auto",):
+        raise ValueError("priorita' non valida: %s" % livello)
+    return aggiorna_contesto(con, cod, priorita_manuale="" if livello == "auto" else livello)
+
+
+def applica_segnali(con, cod, segnali):
+    """Fatti rilevati dall'IA nei messaggi (vedi avanzamento.leggi_segnali)."""
+    s = dict(segnali or {})
+    fase, motivo = s.pop("fase", None), s.pop("fase_motivo", "")
+    if s:
+        aggiorna_contesto(con, cod, **s)
+    if fase and fase != contesto(con, cod)["fase"]:
+        imposta_fase(con, cod, fase, motivo, "messaggi")
 
 
 def aggiungi_nota(con, cod, testo, sostituisci=False, oggi=None):
@@ -156,7 +248,7 @@ def lista(con, stato="aperto", cliente=None, cerca=None):
     if cliente:
         q += " AND lower(c.cliente)=lower(?)"
         par.append(cliente)
-    righe = [dict(r) for r in con.execute(q + " ORDER BY ultima DESC", par)]
+    righe = [avanzamento.arricchisci(r) for r in con.execute(q + " ORDER BY ultima DESC", par)]
     if cerca:
         parole = cerca.lower().split()
         righe = [r for r in righe if all(p in testo_ricerca(con, r) for p in parole)]

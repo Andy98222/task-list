@@ -1,8 +1,10 @@
 """Elementi nuovi -> contesti (IA in due passi: assegna, poi riscrive i prompt dei contesti toccati)."""
+import datetime as dt
 import json
 import logging
 import os
 
+import avanzamento
 import db
 import ia
 
@@ -30,8 +32,11 @@ def _leggi(nome, cartella, cfg=None):
             cfg = ia.config(cartella)
         except Exception:
             cfg = {}
+    if "{segnali}" in t:
+        with open(os.path.join(cartella, "prompt_segnali.md"), encoding="utf-8") as f:
+            t = t.replace("{segnali}", f.read().strip())
     u = ia.utente(cfg)
-    for k, v in (("{utente}", u["nome"]), ("{email}", u["email"] or "(email non configurata)"),
+    for k, v in (("{oggi}", dt.date.today().isoformat()), ("{utente}", u["nome"]), ("{email}", u["email"] or "(email non configurata)"),
                  ("{ruolo}", u["ruolo"]), ("{azienda}", (" in " + u["azienda"]) if u["azienda"] else ""),
                  ("{clienti}", ", ".join(clienti_noti(cfg, cartella)) or "(nessuno)")):
         t = t.replace(k, v)
@@ -42,7 +47,7 @@ def _vista_elemento(i, e, testo_max):
     return {"n": i, "fonte": e["fonte"], "data": e["data"], "mittente": e.get("mittente", ""),
             "email": e.get("email", ""), "oggetto": e.get("oggetto", ""),
             "testo": (e.get("testo") or "")[:testo_max],
-            "allegati": [os.path.basename(a) for a in e.get("allegati") or []]}
+            "allegati": [os.path.basename(a["file"] if isinstance(a, dict) else a) for a in e.get("allegati") or []]}
 
 
 def assegna(elementi, candidati, cfg_ia=None, esegui=None, cartella=CARTELLA, testo_max=3000, cfg=None):
@@ -74,6 +79,35 @@ def assegna(elementi, candidati, cfg_ia=None, esegui=None, cartella=CARTELLA, te
     return ia.chiedi(prompt, valida, cfg_ia, esegui)
 
 
+def _valori(c):
+    if not c:
+        return {}
+    return {k: c[k] for k in ("tipo", "scadenza", "urgenza", "urgenza_motivo", "in_attesa_di", "fase",
+                              "fase_motivo") if k in dict(c)}
+
+
+def valuta(con, contesti, cfg, esegui=None, cartella=CARTELLA):
+    """Rileva i segnali di avanzamento e priorita' da prompt, note ed elementi gia' presenti, e li scrive."""
+    chiavi = {c["codice"] for c in contesti}
+    vista = []
+    for c in contesti:
+        els = [e for e in db.elementi(con, c["codice"])][-8:]
+        vista.append({"chiave": c["codice"], "titolo": c["titolo"], "prompt": c["prompt"], "note": c["note"],
+                      "valori_attuali": _valori(c), "elementi": [_vista_elemento(i, e, 1500) for i, e in enumerate(els)]})
+    prompt = _leggi("prompt_valuta.md", cartella, cfg) + json.dumps(vista, ensure_ascii=False, indent=0)
+
+    def valida(r):
+        out = {str(x["chiave"]).strip(): avanzamento.leggi_segnali(x) for x in r["contesti"]}
+        if chiavi - set(out):
+            raise ValueError("contesti senza valutazione: %s" % sorted(chiavi - set(out)))
+        return {k: v for k, v in out.items() if k in chiavi}
+
+    segnali = ia.chiedi(prompt, valida, cfg["ia"], esegui)
+    for cod, s in segnali.items():
+        db.applica_segnali(con, cod, s)
+    return segnali
+
+
 def riscrivi(gruppi, attuali, cfg_ia=None, esegui=None, cartella=CARTELLA, testo_max=3000, cfg=None):
     """gruppi: {chiave: [elementi]}; attuali: {codice: riga contesto}. -> {chiave: {cliente,titolo,prompt}}"""
     blocchi = []
@@ -81,6 +115,7 @@ def riscrivi(gruppi, attuali, cfg_ia=None, esegui=None, cartella=CARTELLA, testo
         c = attuali.get(ch)
         blocchi.append({"chiave": ch, "cliente": c["cliente"] if c else "",
                         "titolo": c["titolo"] if c else "", "prompt_attuale": c["prompt"] if c else "",
+                        "valori_attuali": _valori(c),
                         "elementi_nuovi": [_vista_elemento(i, e, testo_max) for i, e in enumerate(els)]})
     prompt = _leggi("prompt_contesto.md", cartella, cfg) + json.dumps(blocchi, ensure_ascii=False, indent=0)
 
@@ -90,7 +125,7 @@ def riscrivi(gruppi, attuali, cfg_ia=None, esegui=None, cartella=CARTELLA, testo
             ch = str(x["chiave"]).strip()
             if ch in gruppi and str(x.get("prompt") or "").strip():
                 out[ch] = {"cliente": str(x.get("cliente") or ""), "titolo": str(x.get("titolo") or "")[:300],
-                           "prompt": str(x["prompt"])}
+                           "prompt": str(x["prompt"]), "segnali": avanzamento.leggi_segnali(x)}
         mancanti = set(gruppi) - set(out)
         if mancanti:
             raise ValueError("contesti senza prompt: %s" % sorted(mancanti))
@@ -116,7 +151,8 @@ def elabora(con, elementi, cfg, esegui=None, cartella=CARTELLA):
 
     st = {"scartati": 0, "nuovi": 0, "aggiornati": 0, "riaperti": 0}
     for ch, els in gruppi.items():
-        t = testi[ch]
+        t = dict(testi[ch])
+        segnali = t.pop("segnali", {})
         if ch in attuali:
             cod = ch
             campi = dict(t)
@@ -124,6 +160,7 @@ def elabora(con, elementi, cfg, esegui=None, cartella=CARTELLA):
                 campi["cliente"] = attuali[ch]["cliente"]
             if attuali[ch]["stato"] == "completato":
                 campi.update(stato="aperto", data_completamento="")
+                segnali = {"fase": "nessuna", "fase_motivo": "riaperto da un messaggio nuovo", **segnali}
                 st["riaperti"] += 1
             db.aggiorna_contesto(con, cod, **campi)
             st["aggiornati"] += 1
@@ -131,6 +168,7 @@ def elabora(con, elementi, cfg, esegui=None, cartella=CARTELLA):
             cod = db.nuovo_contesto(con, els[0]["rif"], t["cliente"], t["titolo"], t["prompt"],
                                     min(e["data"] for e in els))["codice"]
             st["nuovi"] += 1
+        db.applica_segnali(con, cod, segnali)
         for e in els:
             db.aggiungi_elemento(con, cod, e, cartella)
         logging.info("contesto %s: +%d elementi (%s)", cod, len(els), t["titolo"][:80])

@@ -74,7 +74,23 @@
       "env": {
         "CLAUDE_CODE_GIT_BASH_PATH": "{git_bash}"
       },
-      "_nota": "--add-dir accetta piu' cartelle: va DOPO l'istruzione. --remote-control {nome}: la sessione si controlla anche da claude.ai/code o dall'app Claude (togli le due voci per disattivarlo)"
+      "_nota": "--add-dir accetta piu' cartelle: va DOPO l'istruzione. --remote-control {nome}: la sessione si controlla anche da claude.ai/code o dall'app Claude (togli le due voci per disattivarlo)",
+      "sola_lettura": {
+        "opzione": "--disallowedTools",
+        "strumenti": [
+          "Edit",
+          "Write",
+          "NotebookEdit"
+        ],
+        "mcp": [
+          "SAPWrite",
+          "SAPActivate",
+          "SAPManage",
+          "SAPGit",
+          "Custom_ZaiRun"
+        ],
+        "_nota": "strumenti negati durante `task.py verifica` (lettura dello stato in SAP)"
+      }
     },
     "codex": {
       "_verificato": false,
@@ -212,5 +228,26 @@
   "lotto": 10,
   "testo_max": 3000,
   "giorni_contesti_chiusi": 30,
-  "giorni_archivio": 60
+  "giorni_archivio": 60,
+  "sicurezza": {
+    "_nota": "Mail sospette in quarantena (task.py quarantena). valutatori: elenco astratto, basta che uno segnali; tipi disponibili: ia (l'IA giudica domini di mittente e link, senza aprirli; 'ia' facoltativa per usarne una diversa). I link delle fonti controllate diventano hxxps://dominio[.]it. Se un valutatore fallisce il giro non scrive e riprova.",
+    "attivo": true,
+    "fonti": [
+      "mail"
+    ],
+    "valutatori": [
+      {
+        "tipo": "ia"
+      }
+    ],
+    "domini_fidati": [
+      "microsoft.com",
+      "office.com",
+      "office365.com",
+      "sharepoint.com",
+      "microsoftonline.com",
+      "sap.com",
+      "azienda.it"
+    ]
+  }
 }

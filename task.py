@@ -1,10 +1,14 @@
 """Riga di comando della Task list (per l'utente e per qualsiasi agente IA). Istruzioni: AGENTI.md.
 
-  python task.py lista [--stato aperto|completato|tutti] [--cliente X] [--cerca testo]
+  python task.py lista [--stato aperto|attivo|completato|tutti] [--cliente X] [--cerca testo]
   python task.py mostra <rif>
   python task.py completa <rif> [--note "cosa e' stato fatto"]
   python task.py riapri <rif>
   python task.py nota <rif> "testo" [--sostituisci]
+  python task.py avanza <rif> --fase nessuna|analisi|sviluppo|test|quality|auto --motivo "prova" [--fonte sap]
+  python task.py verifica <rif> | --tutti            l'agente del cliente legge lo stato in SAP (sola lettura)
+  python task.py priorita <rif> alta|media|bassa|auto
+  python task.py valuta [<rif>]                       l'IA rilegge i testi: scadenza, urgenza, attesa, fase
   python task.py aggiungi --task "..." [--cliente X] [--prompt "..."]       nuovo contesto
   python task.py aggiungi --a <rif> --testo "..." [--senza-ia]             elemento in un contesto esistente
   python task.py sposta <id elemento> <rif contesto> [--senza-ia]
@@ -15,6 +19,7 @@
   python task.py invia "richiesta" [--lancia | --fondo]
                                 il dispatcher: l'IA trova o crea il contesto giusto, poi apre l'agente
   python task.py clienti [--riscopri]                                    memoria degli accessi (accessi.json)
+  python task.py quarantena [--rilascia <id> | --elimina <id>]       mail sospette (link disattivati)
   python task.py archivia [--giorni 60]
   python task.py esporta [--out contesti.csv]
 
@@ -28,9 +33,11 @@ import os
 import sys
 import uuid
 
+import avanzamento
 import db
 import dispatcher
 import ia
+import processi
 import raggruppa
 
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
@@ -50,14 +57,25 @@ def trova(con, rif, stato="tutti"):
     raise SystemExit("Piu' contesti corrispondono a '%s', indica il codice:\n%s" % (rif, elenco))
 
 
-def stampa_breve(r):
-    print("%s  %s  %-12s %-10s %2d el. %s" % (r["codice"], (r["ultima"] or r["creato"])[:16], r["cliente"][:12],
-                                              r["stato"], r["n_elementi"], r["titolo"]))
+def stampa_breve(r, vivi):
+    print("%s  %-5s %3d%%  %s  %-12s %-10s %2d el. %s%s" % (
+        r["codice"], r["priorita"] or "-", r["percentuale"], (r["ultima"] or r["creato"])[:16], r["cliente"][:12],
+        vivi.get(r["codice"], r["stato"]), r["n_elementi"], r["titolo"],
+        "  [%s]" % r["priorita_motivo"] if r["priorita_motivo"] else ""))
 
 
 def stampa_tutto(con, c, cartella):
-    print("Codice: %s\ncliente: %s\nstato: %s %s\ntitolo: %s" % (
-        c["codice"], c["cliente"], c["stato"], c["data_completamento"], c["titolo"]))
+    vivo = processi.stati(cartella).get(c["codice"])
+    print("Codice: %s\ncliente: %s\nstato: %s %s%s\ntitolo: %s" % (
+        c["codice"], c["cliente"], c["stato"], c["data_completamento"], "(agente %s)" % vivo if vivo else "",
+        c["titolo"]))
+    x = avanzamento.arricchisci(c)
+    print("avanzamento: %d%% (%s, fase conclusa: %s)%s%s%s" % (
+        x["percentuale"], x["tipo"], x["fase"], " - " + x["fase_motivo"] if x["fase_motivo"] else "",
+        " [%s %s]" % (x["fase_fonte"], x["fase_data"]) if x["fase_fonte"] else "",
+        " FISSATA A MANO" if x["fase_manuale"] else ""))
+    if x["priorita"]:
+        print("priorita': %s%s" % (x["priorita"], " - " + x["priorita_motivo"] if x["priorita_motivo"] else ""))
     print("\n--- PROMPT ---\n%s" % (c["prompt"] or "(assente)"))
     print("\n--- NOTE ---\n%s" % (c["note"] or "(nessuna)"))
     print("\n--- ELEMENTI ---")
@@ -73,6 +91,7 @@ def _rigenera(con, cod, elementi_nuovi, cfg, cartella):
     t = raggruppa.riscrivi({cod: elementi_nuovi}, {cod: c}, cfg["ia"], cartella=cartella)[cod]
     db.aggiorna_contesto(con, cod, prompt=t["prompt"], titolo=t["titolo"] or c["titolo"],
                          cliente=c["cliente"] or t["cliente"])
+    db.applica_segnali(con, cod, t.get("segnali"))
 
 
 def main(argv=None, cartella=CARTELLA, dbpath=None):
@@ -82,7 +101,7 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
     ap = argparse.ArgumentParser(description="Task list")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("lista")
-    p.add_argument("--stato", default="aperto", choices=["aperto", "completato", "tutti"])
+    p.add_argument("--stato", default="aperto", choices=["aperto", "attivo", "completato", "tutti"])
     p.add_argument("--cliente")
     p.add_argument("--cerca")
     sub.add_parser("mostra").add_argument("rif")
@@ -94,6 +113,21 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
     p.add_argument("rif")
     p.add_argument("testo")
     p.add_argument("--sostituisci", action="store_true")
+    p = sub.add_parser("avanza")
+    p.add_argument("rif")
+    p.add_argument("--fase", required=True, choices=list(avanzamento.FASI) + ["auto"])
+    p.add_argument("--motivo", default="")
+    p.add_argument("--fonte", default="agente", choices=avanzamento.FONTI,
+                   help="manuale = decisa dall'utente: l'IA non la cambia finche' non si passa --fase auto")
+    p.add_argument("--tipo", choices=avanzamento.TIPI)
+    p = sub.add_parser("verifica")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("rif", nargs="?")
+    g.add_argument("--tutti", action="store_true")
+    p = sub.add_parser("priorita")
+    p.add_argument("rif")
+    p.add_argument("livello", choices=avanzamento.LIVELLI + ("auto",))
+    sub.add_parser("valuta").add_argument("rif", nargs="?")
     p = sub.add_parser("aggiungi")
     p.add_argument("--task", help="titolo del nuovo contesto")
     p.add_argument("--a", help="contesto esistente a cui aggiungere l'elemento")
@@ -125,6 +159,10 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
     g.add_argument("--fondo", action="store_true")
     p = sub.add_parser("clienti")
     p.add_argument("--riscopri", action="store_true")
+    p = sub.add_parser("quarantena")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--rilascia", type=int, metavar="ID", help="non era sospetta: passa al giro normale (IA)")
+    g.add_argument("--elimina", type=int, metavar="ID")
     p = sub.add_parser("archivia")
     p.add_argument("--giorni", type=int, default=60)
     p = sub.add_parser("esporta")
@@ -134,9 +172,12 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
 
     with db.apri(dbpath) as con:
         if args.cmd == "lista":
+            vivi = processi.stati(cartella)
             sel = db.lista(con, args.stato, args.cliente, args.cerca)
-            for r in sel:
-                stampa_breve(r)
+            if args.stato == "attivo":
+                sel = [r for r in sel if r["codice"] in vivi]
+            for r in sorted(sel, key=avanzamento.chiave):
+                stampa_breve(r, vivi)
             print("(%d contesti)" % len(sel))
         elif args.cmd == "mostra":
             stampa_tutto(con, trova(con, args.rif), cartella)
@@ -145,7 +186,13 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
             db.imposta_completato(con, c["codice"], True, oggi)
             if args.note:
                 db.aggiungi_nota(con, c["codice"], args.note, oggi=oggi)
-            print("Completato %s il %s: %s" % (c["codice"], oggi, c["titolo"]))
+            con.commit()
+            print("Completato %s il %s: %s" % (c["codice"], oggi, c["titolo"]), flush=True)
+            esito = processi.chiudi(c["codice"], cartella)
+            if esito:
+                print("Agente chiuso." if esito == "chiuso" else
+                      "Questa sessione si chiude da sola circa %d secondi dopo la fine della risposta "
+                      "(per annullare: task.py riapri %s)." % (processi.ATTESA_S, c["codice"]))
         elif args.cmd == "riapri":
             c = trova(con, args.rif)
             db.imposta_completato(con, c["codice"], False)
@@ -154,6 +201,26 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
             c = trova(con, args.rif)
             c = db.aggiungi_nota(con, c["codice"], args.testo, args.sostituisci, oggi)
             print("Nota salvata su %s:\n%s" % (c["codice"], c["note"]))
+        elif args.cmd == "avanza":
+            c = trova(con, args.rif)
+            if args.fase not in ("auto", "nessuna") and not args.motivo:
+                raise SystemExit("serve --motivo: la prova che la fase e' conclusa")
+            r, scritta = db.imposta_fase(con, c["codice"], args.fase, args.motivo, args.fonte, args.tipo)
+            r = avanzamento.arricchisci(r)
+            print("%s: %d%% (fase conclusa: %s)" % (r["codice"], r["percentuale"], r["fase"]) if scritta else
+                  "Non cambiata: la fase di %s e' fissata a mano su %s (per sbloccarla: --fase auto)"
+                  % (r["codice"], r["fase"]))
+        elif args.cmd == "priorita":
+            c = trova(con, args.rif)
+            r = avanzamento.arricchisci(db.imposta_priorita(con, c["codice"], args.livello))
+            print("%s: priorita' %s (%s)" % (r["codice"], r["priorita"] or "-", r["priorita_motivo"] or "calcolata"))
+        elif args.cmd == "valuta":
+            sel = [trova(con, args.rif)] if args.rif else db.lista(con, "aperto")
+            for i in range(0, len(sel), 12):
+                raggruppa.valuta(con, sel[i:i + 12], ia.config(cartella), cartella=cartella)
+            print("Valutati %d contesti: vedi task.py lista" % len(sel))
+        elif args.cmd == "verifica":
+            da_verificare = [trova(con, args.rif)] if args.rif else sorted(db.lista(con, "aperto"), key=avanzamento.chiave)
         elif args.cmd == "aggiungi":
             el = {"fonte": "manuale", "rif": "manuale-" + uuid.uuid4().hex, "data": db.adesso(),
                   "mittente": args.mittente or ia.utente_di(cartella)["nome"], "oggetto": args.oggetto or (args.task or args.testo)[:120],
@@ -227,17 +294,48 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
                 else:
                     print("%-15s %-7s %s\n%15s server: %s" % (n, v["avvio"], v["cartella"], "",
                                                              ", ".join(v["server_sap"]) or "nessuno"))
+        elif args.cmd == "quarantena":
+            if args.rilascia or args.elimina:
+                e = db.togli_da_quarantena(con, args.rilascia or args.elimina)
+                if not e:
+                    raise SystemExit("Nessun elemento in quarantena con id %s" % (args.rilascia or args.elimina))
+                if args.elimina:
+                    print("Eliminato dalla quarantena: %s" % e["oggetto"])
+                else:
+                    st = raggruppa.elabora(con, [e], ia.config(cartella), cartella=cartella)
+                    print("Rilasciato (link sempre disattivati, immagini non recuperate): %s -> %s" % (e["oggetto"], st))
+            else:
+                q = db.quarantena(con)
+                for r in q:
+                    print("[%d] %s %s <%s> | %s" % (r["id"], r["data"], r["mittente"], r["email"], r["oggetto"]))
+                    for m in r["motivi"]:
+                        print("      - %s" % m)
+                print("(%d in quarantena; task.py quarantena --rilascia <id> | --elimina <id>)" % len(q))
         elif args.cmd == "archivia":
             print("Archiviati %d contesti" % db.archivia(con, oggi, args.giorni, cartella))
         elif args.cmd == "esporta":
             righe = db.lista(con, "tutti")
             cols = ["codice", "cliente", "titolo", "stato", "data_completamento", "creato", "ultima",
+                    "priorita", "priorita_motivo", "percentuale", "fase", "fase_motivo", "scadenza",
                     "n_elementi", "n_allegati", "note", "prompt"]
             with open(args.out, "w", encoding="utf-8-sig", newline="") as f:
                 w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
                 w.writeheader()
                 w.writerows(righe)
             print("Esportati %d contesti in %s" % (len(righe), args.out))
+
+    if args.cmd == "verifica":
+        vivi = processi.stati(cartella)
+        for c in da_verificare:
+            if c["codice"] in vivi:
+                print("%s  saltato: agente aperto, la fase la registra lui" % c["codice"], flush=True)
+                continue
+            try:
+                e = dispatcher.verifica(c["codice"], cartella=cartella, dbpath=dbpath)
+                print("%s  %s %s: %s" % (c["codice"], {"scritta": "fase", "fissata": "fissata a mano, SAP dice"}.get(
+                    e["esito"], e["esito"]), e["fase"], e["motivo"]), flush=True)
+            except Exception as e:       # cliente non raggiungibile: la fase resta quella di prima
+                print("%s  non verificato: %s" % (c["codice"], str(e)[:300]), flush=True)
 
     if args.cmd == "lavora" or (args.cmd == "invia" and (args.lancia or args.fondo)):
         ris = dispatcher.lavora(c["codice"], richiesta=getattr(args, "richiesta", "") or

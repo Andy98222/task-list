@@ -3,14 +3,26 @@ import datetime as dt
 import json
 import mimetypes
 import os
+import subprocess
+import sys
 import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import db
 import dispatcher
+import processi
 
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
 PORTA = 8765
+
+
+def _versione():
+    """Impronta dei file .py: cambia quando l'app viene aggiornata."""
+    return str(max(os.stat(os.path.join(CARTELLA, f)).st_mtime_ns for f in os.listdir(CARTELLA) if f.endswith(".py")))
+
+
+VERSIONE = _versione()       # letta all'avvio: e' quella del codice in esecuzione
 
 
 def crea_server(dbpath=os.path.join(CARTELLA, "task.db"), porta=PORTA, cartella=CARTELLA):
@@ -36,9 +48,18 @@ def crea_server(dbpath=os.path.join(CARTELLA, "task.db"), porta=PORTA, cartella=
                 if not parti or parti == ["index.html"]:
                     with open(os.path.join(cartella, "index.html"), "rb") as f:
                         return self._invia(200, f.read(), "text/html; charset=utf-8")
+                if parti == ["api", "quarantena"]:
+                    with db.apri(dbpath) as con:
+                        return self._json(200, db.quarantena(con))
                 if parti == ["api", "contesti"]:
                     with db.apri(dbpath) as con:
-                        return self._json(200, db.lista(con, "tutti"))
+                        righe = db.lista(con, "tutti")
+                    vivi = processi.stati(cartella)
+                    return self._json(200, [dict(r, agente=vivi.get(r["codice"], "")) for r in righe])
+                if parti == ["api", "versione"]:
+                    return self._json(200, {"versione": VERSIONE, "pid": os.getpid()})
+                if parti == ["api", "agenti"]:
+                    return self._json(200, processi.stati(cartella))
                 if len(parti) == 3 and parti[:2] == ["api", "contesti"]:
                     with db.apri(dbpath) as con:
                         c = db.contesto(con, parti[2])
@@ -80,8 +101,14 @@ def crea_server(dbpath=os.path.join(CARTELLA, "task.db"), porta=PORTA, cartella=
                         db.imposta_completato(con, cod, bool(body["completato"]), dt.date.today().isoformat())
                     if body.get("note") is not None:
                         db.aggiorna_contesto(con, cod, note=str(body["note"]))
+                    if body.get("fase"):
+                        db.imposta_fase(con, cod, str(body["fase"]), "impostata dalla pagina", "manuale")
+                    if body.get("priorita"):
+                        db.imposta_priorita(con, cod, str(body["priorita"]))
                     r = [x for x in db.lista(con, "tutti") if x["codice"] == cod][0]
-                self._json(200, r)
+                if body.get("completato"):
+                    r["chiusura"] = processi.chiudi(cod, cartella)
+                self._json(200, dict(r, agente=processi.stati(cartella).get(cod, "")))
             except KeyError:
                 self._json(400, {"errore": "codice mancante"})
             except Exception as e:
@@ -93,5 +120,27 @@ def crea_server(dbpath=os.path.join(CARTELLA, "task.db"), porta=PORTA, cartella=
     return ThreadingHTTPServer(("127.0.0.1", porta), H)
 
 
+def assicura():
+    """Per task.bat: exit 0 se il server in esecuzione e' aggiornato, 1 se va avviato (fermando quello vecchio)."""
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:%d/api/contesti" % PORTA, timeout=5) as r:
+            r.read(1)
+    except OSError:
+        return 1
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:%d/api/versione" % PORTA, timeout=5) as r:
+            if json.load(r)["versione"] == VERSIONE:
+                return 0
+    except (OSError, ValueError, KeyError):
+        pass                 # server di prima della v3: non conosce /api/versione
+    ps = ("Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort %d -State Listen | ForEach-Object { "
+          "Get-CimInstance Win32_Process -Filter ('ProcessId=' + $_.OwningProcess) } | "
+          "Where-Object { $_.CommandLine -like '*server.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }" % PORTA)
+    subprocess.run(["powershell", "-NoProfile", "-Command", ps], timeout=30)
+    return 1
+
+
 if __name__ == "__main__":
+    if "--assicura" in sys.argv:
+        sys.exit(assicura())
     crea_server().serve_forever()

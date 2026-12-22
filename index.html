@@ -46,8 +46,29 @@
   .el .testa { color: var(--tenue); }
   .el pre { max-width: 760px; }
   .thumbs img { max-height: 90px; margin: 4px 6px 0 0; border: 1px solid var(--bordo); border-radius: 4px; }
+  .pri { white-space: nowrap; min-width: 130px; }
+  .pri select, .av select { font-size: 12px; padding: 1px 4px; }
+  .pri select { font-weight: 600; border-radius: 10px; }
+  .pri select.alta { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
+  .pri select.media { background: #fef3c7; color: #854d0e; border-color: #fcd34d; }
+  .pri select.bassa { background: #eef1f5; color: #475569; }
+  .pri .num, .av .num { white-space: normal; max-width: 190px; margin-top: 3px; }
+  .av { min-width: 130px; }
+  .barra { height: 6px; border-radius: 3px; background: #e2e8f0; margin: 5px 0; overflow: hidden; }
+  .barra i { display: block; height: 100%; background: var(--acc); }
+  .barra i.cento { background: var(--ok); }
   .num { color: var(--tenue); font-size: 12px; white-space: nowrap; }
   input.rich { width: 320px; font-size: 12px; padding: 2px 6px; }
+  .st { white-space: nowrap; font-size: 12px; color: var(--tenue); }
+  .st b { display: inline-block; padding: 1px 8px; border-radius: 10px; font-weight: 600; background: #dbeafe; color: #1e40af; }
+  .st b.lav { background: #dcfce7; color: var(--ok); }
+  .st b.lav::before { content: "● "; animation: batte 1.2s ease-in-out infinite; }
+  @keyframes batte { 50% { opacity: .25; } }
+  @media (prefers-reduced-motion: reduce) { .st b.lav::before { animation: none; } }
+  #quar { margin-bottom: 16px; background: #fff7ed; border: 1px solid #fdba74; border-radius: 6px; padding: 8px 12px; }
+  #quar summary { color: #9a3412; font-weight: 600; font-size: 14px; }
+  #quar .el { border-left-color: #fdba74; }
+  #quar ul { margin: 2px 0 0 18px; padding: 0; color: #9a3412; }
 </style>
 </head>
 <body>
@@ -57,6 +78,7 @@
   <select id="cliente"><option value="">Tutti i clienti</option></select>
   <select id="stato">
     <option value="aperto">Aperti</option>
+    <option value="attivo">Con agente attivo</option>
     <option value="completato">Completati</option>
     <option value="">Tutti</option>
   </select>
@@ -64,13 +86,19 @@
   <span id="conta"></span>
 </header>
 <main>
+<details id="quar" hidden><summary></summary><div id="quar-el"></div>
+  <div class="num">Link disattivati, immagini eliminate: queste mail non vanno all'IA né agli agenti.
+  Per rilasciarne una: <code>python task.py quarantena --rilascia &lt;id&gt;</code> (o <code>--elimina</code>).</div></details>
 <table>
   <thead><tr>
     <th data-k="codice">Cod.</th>
+    <th data-k="priorita">Priorità</th>
+    <th data-k="percentuale">Avanzamento</th>
     <th data-k="ultima">Ultimo</th>
     <th data-k="cliente">Cliente</th>
     <th data-k="titolo">Contesto</th>
     <th data-k="n_elementi">El.</th>
+    <th data-k="agente">Stato</th>
     <th data-k="stato">Fatto</th>
     <th data-k="data_completamento">Completato il</th>
     <th data-k="note">Note</th>
@@ -79,7 +107,7 @@
 </table>
 </main>
 <script>
-let dati = [], ordK = "ultima", ordDesc = true;
+let dati = [], ordK = "priorita", ordDesc = false;
 const aperti = new Set(), dettagli = {};
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -88,11 +116,66 @@ async function carica() {
   try {
     const r = await fetch("/api/contesti", {cache: "no-store"});
     dati = await r.json();
-    $("err").textContent = "";
+    $("err").textContent = dati.length && !("percentuale" in dati[0]) ? "App aggiornata: rilancia task.bat per vedere priorità e avanzamento" : "";
     for (const k of aperti) delete dettagli[k];
     aggiornaClienti();
     disegna();
+    caricaQuarantena();
   } catch (e) { $("err").textContent = "Server non raggiungibile: lancia task.bat"; }
+}
+
+const htmlStato = d => d.agente ? `<b class="${d.agente === "al lavoro" ? "lav" : ""}">${esc(d.agente)}</b>` : esc(d.stato);
+const scrivendo = () => { const a = document.activeElement; return !!(a && a.dataset && (a.dataset.nota || a.dataset.rich || a.dataset.campo)); };
+
+const LIVELLI = ["alta", "media", "bassa"];
+const FASI = {nessuna: "da iniziare", analisi: "analisi fatta", sviluppo: "sviluppo fatto", test: "test ok", quality: "in quality"};
+const rango = d => { const i = LIVELLI.indexOf(d.priorita); return (i < 0 ? 9 : i) + (d.scadenza || "9999"); };
+const opz = (v, t, sel) => `<option value="${v}" ${sel ? "selected" : ""}>${esc(t)}</option>`;
+
+function htmlPriorita(d) {
+  if (!d.priorita) return "";
+  return `<select class="${d.priorita}" data-campo="priorita" data-cod="${esc(d.codice)}" aria-label="Priorità di ${esc(d.codice)}">
+    ${LIVELLI.map(l => opz(l, l, l === d.priorita)).join("")}${d.priorita_manuale ? opz("auto", "auto (calcolata)") : ""}</select>
+    <div class="num">${esc(d.priorita_motivo)}</div>`;
+}
+
+function htmlAvanzamento(d) {
+  if (!("percentuale" in d)) return "";
+  const info = [d.fase_motivo, d.fase_fonte && `fonte: ${d.fase_fonte}`, d.fase_data].filter(Boolean).join(" · ");
+  const barra = `<b>${d.percentuale}%</b><div class="barra"><i class="${d.percentuale === 100 ? "cento" : ""}" style="width:${d.percentuale}%"></i></div>`;
+  if (d.stato === "completato") return `<div title="${esc(info)}">${barra}</div>`;
+  const fasi = d.tipo === "analisi" ? {nessuna: "da iniziare", analisi: "risposta pronta"} : FASI;
+  const f = d.tipo === "analisi" && d.fase !== "nessuna" ? "analisi" : d.fase;
+  return `<div title="${esc(info)}">${barra}<select data-campo="fase" data-cod="${esc(d.codice)}" aria-label="Fase conclusa di ${esc(d.codice)}">
+    ${Object.entries(fasi).map(([k, t]) => opz(k, t, k === f)).join("")}${d.fase_manuale ? opz("auto", "auto (la aggiorna l'IA)") : ""}</select>
+    ${d.fase_manuale ? '<div class="num">fissata a mano</div>' : ""}</div>`;
+}
+
+// stato degli agenti: aggiorna solo le celle, senza ridisegnare la tabella mentre scrivi
+async function caricaAgenti() {
+  let vivi;
+  try { const r = await fetch("/api/agenti", {cache: "no-store"}); if (!r.ok) return; vivi = await r.json(); }
+  catch (e) { return; }
+  let cambiati = false;
+  for (const d of dati) {
+    const n = vivi[d.codice] || "";
+    if (n === (d.agente || "")) continue;
+    d.agente = n; cambiati = true;
+    const td = document.querySelector(`td[data-st="${d.codice}"]`); if (td) td.innerHTML = htmlStato(d);
+  }
+  if (cambiati && !scrivendo() && ($("stato").value === "attivo" || ordK === "agente")) disegna();
+}
+
+async function caricaQuarantena() {
+  const r = await fetch("/api/quarantena", {cache: "no-store"});
+  if (!r.ok) return;
+  const q = await r.json();
+  $("quar").hidden = !q.length;
+  $("quar").querySelector("summary").textContent = `Quarantena: ${q.length} mail sospette`;
+  $("quar-el").innerHTML = q.map(e => `<div class="el">
+    <div class="testa">#${e.id} ${esc(e.data)} · ${esc(e.mittente)} &lt;${esc(e.email)}&gt; · ${esc(e.oggetto)}</div>
+    <ul>${e.motivi.map(m => `<li>${esc(m)}</li>`).join("")}</ul>
+    ${e.testo ? `<details><summary>testo</summary><pre>${esc(e.testo)}</pre></details>` : ""}</div>`).join("");
 }
 
 function aggiornaClienti() {
@@ -125,9 +208,13 @@ async function caricaDettaglio(cod) {
 function disegna() {
   const t = $("testo").value.toLowerCase(), c = $("cliente").value, s = $("stato").value;
   const vis = dati.filter(d =>
-    (!c || d.cliente === c) && (!s || d.stato === s) &&
+    (!c || d.cliente === c) && (!s || (s === "attivo" ? d.agente : d.stato === s)) &&
     (!t || [d.titolo, d.cliente, d.note, d.codice, d.prompt].join(" ").toLowerCase().includes(t)));
   vis.sort((a, b) => {
+    if (ordK === "priorita") {         // alta per prima, poi scadenza piu' vicina, poi ultimo messaggio
+      const r = rango(a).localeCompare(rango(b)) * (ordDesc ? -1 : 1);
+      return r || String(b.ultima || "").localeCompare(String(a.ultima || ""));
+    }
     const x = a[ordK] ?? "", y = b[ordK] ?? "";
     const r = typeof x === "number" ? x - y : String(x).localeCompare(String(y), "it");
     return ordDesc ? -r : r;
@@ -135,12 +222,15 @@ function disegna() {
   $("righe").innerHTML = vis.map(d => `
     <tr class="${d.stato === "completato" ? "fatto" : ""}">
       <td class="cod">${esc(d.codice)}</td>
+      <td class="pri">${htmlPriorita(d)}</td>
+      <td class="av">${htmlAvanzamento(d)}</td>
       <td class="data">${esc(d.ultima || d.creato)}</td>
       <td>${d.cliente ? `<span class="cli">${esc(d.cliente)}</span>` : ""}</td>
       <td class="task">${esc(d.titolo)}
         <details data-cod="${esc(d.codice)}" ${aperti.has(d.codice) ? "open" : ""}><summary>Prompt ed elementi</summary>
           ${aperti.has(d.codice) ? htmlDettaglio(d) : ""}</details></td>
       <td class="num">${d.n_elementi}${d.n_allegati ? ` · ${d.n_allegati} img` : ""}</td>
+      <td class="st" data-st="${esc(d.codice)}">${htmlStato(d)}</td>
       <td class="chk"><input type="checkbox" data-cod="${esc(d.codice)}" ${d.stato === "completato" ? "checked" : ""}></td>
       <td class="data dc">${esc(d.data_completamento)}</td>
       <td class="note"><textarea data-nota="${esc(d.codice)}" placeholder="note…">${esc(d.note)}</textarea></td>
@@ -190,7 +280,7 @@ $("righe").addEventListener("click", async e => {
     const j = await r.json();
     if (!r.ok) { $("err").textContent = "Agente non avviato: " + j.errore; return; }
     l.textContent = (j.modo === "riprendi" ? "Ripreso" : "Avviato") + " ✓"; if (rich) rich.value = "";
-    setTimeout(() => l.textContent = "Apri agente", 2500);
+    setTimeout(() => l.textContent = "Apri agente", 2500); setTimeout(caricaAgenti, 4000);
     return;
   }
   const b = e.target.closest("button[data-copia]"); if (!b) return;
@@ -199,7 +289,19 @@ $("righe").addEventListener("click", async e => {
 });
 
 $("righe").addEventListener("change", async e => {
+  const sel = e.target;
+  if (sel.dataset.campo) {
+    const {campo, cod} = sel.dataset, valore = sel.value;
+    sel.blur();
+    try { await salva({codice: cod, [campo]: valore}); }
+    catch (err) { $("err").textContent = "Salvataggio non riuscito: " + err.message; }
+    disegna();
+    return;
+  }
   const cb = e.target; if (cb.type !== "checkbox") return;
+  const riga = dati.find(d => d.codice === cb.dataset.cod);
+  if (cb.checked && riga && riga.agente === "al lavoro" &&
+      !confirm("L'agente di questo task sta lavorando: completandolo viene chiuso subito. Procedo?")) { cb.checked = false; return; }
   cb.disabled = true;
   try { await salva({codice: cb.dataset.cod, completato: cb.checked}); disegna(); }
   catch (err) { cb.checked = !cb.checked; $("err").textContent = "Salvataggio non riuscito: " + err.message; }
@@ -207,14 +309,15 @@ $("righe").addEventListener("change", async e => {
 });
 
 document.querySelectorAll("th").forEach(th => th.addEventListener("click", () => {
-  if (ordK === th.dataset.k) ordDesc = !ordDesc; else { ordK = th.dataset.k; ordDesc = /data|ultima|n_/.test(th.dataset.k); }
+  if (ordK === th.dataset.k) ordDesc = !ordDesc; else { ordK = th.dataset.k; ordDesc = /data|ultima|n_|percentuale/.test(th.dataset.k); }
   disegna();
 }));
 ["testo", "cliente", "stato"].forEach(id => $(id).addEventListener("input", disegna));
 
 carica();
 // ricarica ogni 60 s, ma non mentre scrivi una nota
-setInterval(() => { if (!(document.activeElement && document.activeElement.dataset && document.activeElement.dataset.nota)) carica(); }, 60000);
+setInterval(() => { if (!scrivendo()) carica(); }, 60000);
+setInterval(() => { if (!document.hidden) caricaAgenti(); }, 5000);
 </script>
 </body>
 </html>
