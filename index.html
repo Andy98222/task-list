@@ -1,75 +1,110 @@
 <!DOCTYPE html>
-<html lang="it">
+<html lang="it" data-base="{tema}">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Task list</title>
 <style>
-  :root { --bordo:#d9dde3; --testo:#1f2933; --tenue:#6b7785; --acc:#2563eb; --ok:#15803d; }
+  :root { color-scheme: light;
+    --fondo:#f4f5f8; --sup:#ffffff; --sup2:#eef0f5; --passa:#f8f9fc; --bordo:#e1e4eb; --testo:#29313d; --tenue:#626d7c;
+    --acc:#4263c7; --acc-f:#e8edfb; --ok:#2b7a4b; --ok-f:#e0f3e7; --err:#b3383b; --err-f:#fbe6e6; --err-b:#efc3c3;
+    --avv:#8a5a0b; --avv-f:#fcf1d9; --avv-b:#ecd5a0; --viola:#6a47b8; --viola-f:#efe9fb; --cielo:#1f6c94; --cielo-f:#e2f1f9;
+    --ombra:0 1px 2px rgba(30,40,60,.05), 0 6px 20px rgba(30,40,60,.05); }
+  :root[data-tema="scuro"] { color-scheme: dark;
+    --fondo:#171a21; --sup:#1f232c; --sup2:#292e39; --passa:#242933; --bordo:#343a47; --testo:#dfe3ea; --tenue:#9ba5b5;
+    --acc:#9db8f5; --acc-f:#2b3650; --ok:#8fd0a6; --ok-f:#243b2f; --err:#f0a3a3; --err-f:#452b2f; --err-b:#694046;
+    --avv:#e8c27a; --avv-f:#40351f; --avv-b:#62512e; --viola:#c5b0f2; --viola-f:#372f4e; --cielo:#93cbe8; --cielo-f:#22394a;
+    --ombra:0 1px 2px rgba(0,0,0,.2), 0 8px 24px rgba(0,0,0,.18); }
   * { box-sizing: border-box; }
-  body { font: 14px/1.4 "Segoe UI", system-ui, sans-serif; color: var(--testo); margin: 0; background: #f6f7f9; }
-  header { padding: 16px 24px; background: #fff; border-bottom: 1px solid var(--bordo); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-  h1 { font-size: 18px; margin: 0 16px 0 0; }
-  input, select { font: inherit; padding: 6px 8px; border: 1px solid var(--bordo); border-radius: 6px; background: #fff; }
-  #testo { width: 280px; }
+  body { font: 14px/1.5 "Segoe UI", system-ui, sans-serif; color: var(--testo); margin: 0; background: var(--fondo); }
+  header { padding: 18px 28px 4px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 14px 0 0; }
+  a { color: var(--acc); }
+  input, select, textarea, button { font: inherit; color: inherit; }
+  input, select { padding: 7px 10px; border: 1px solid var(--bordo); border-radius: 10px; background: var(--sup); }
+  option { background: var(--sup); color: var(--testo); font-weight: 400; }
+  ::placeholder { color: var(--tenue); opacity: 1; }
+  :focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+  input, select, textarea, button, tbody td { transition: background-color .15s, border-color .15s, color .15s; }
+  #testo { width: 300px; }
   #conta { color: var(--tenue); margin-left: auto; }
-  main { padding: 16px 24px; }
-  table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--bordo); }
-  th, td { padding: 8px 10px; border-bottom: 1px solid var(--bordo); text-align: left; vertical-align: top; }
-  th { background: #eef1f5; position: sticky; top: 0; cursor: pointer; user-select: none; white-space: nowrap; }
+  main { padding: 14px 28px 32px; }
+  table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--sup); border: 1px solid var(--bordo);
+    border-radius: 14px; box-shadow: var(--ombra); }
+  th, td { padding: 11px 10px; border-bottom: 1px solid var(--bordo); text-align: left; vertical-align: top; }
+  tbody tr:last-child td { border-bottom: 0; }
+  tbody tr:last-child td:first-child { border-bottom-left-radius: 13px; }
+  tbody tr:last-child td:last-child { border-bottom-right-radius: 13px; }
+  tbody tr:hover td { background: var(--passa); }
+  th { background: var(--sup2); color: var(--tenue); font-size: 12px; font-weight: 600; position: sticky; top: 0; z-index: 1;
+    cursor: pointer; user-select: none; white-space: nowrap; }
+  th:first-child { border-top-left-radius: 13px; }
+  th:last-child { border-top-right-radius: 13px; }
+  th:hover, th.ord { color: var(--testo); }
   th.ord::after { content: " ▲"; color: var(--acc); }
   th.ord.desc::after { content: " ▼"; }
   td.data { white-space: nowrap; color: var(--tenue); }
-  td.ogg { color: var(--tenue); max-width: 280px; }
   td.task { min-width: 320px; }
   td.chk { text-align: center; }
-  input[type=checkbox] { width: 18px; height: 18px; cursor: pointer; }
+  input[type=checkbox] { width: 18px; height: 18px; cursor: pointer; accent-color: var(--acc); }
   tr.fatto td.task { text-decoration: line-through; color: var(--tenue); }
   tr.fatto td.dc { color: var(--ok); font-weight: 600; }
-  .cli { display: inline-block; padding: 1px 8px; border-radius: 10px; background: #e8eefc; color: #1e40af; font-size: 12px; }
-  #err { color: #b91c1c; }
+  .cli { display: inline-block; padding: 2px 10px; border-radius: 999px; background: var(--acc-f); color: var(--acc); font-size: 12px; }
+  #err { color: var(--err); }
   td.cod { font-family: Consolas, monospace; color: var(--tenue); white-space: nowrap; }
-  td.note textarea { width: 220px; min-height: 38px; font: inherit; font-size: 13px; padding: 4px 6px;
-    border: 1px solid transparent; border-radius: 4px; background: transparent; resize: vertical; }
-  td.note textarea:hover, td.note textarea:focus { border-color: var(--bordo); background: #fff; }
+  textarea { scrollbar-width: thin; scrollbar-color: var(--bordo) transparent; }
+  td.note textarea { width: 220px; min-height: 42px; font-size: 13px; padding: 5px 8px;
+    border: 1px solid transparent; border-radius: 8px; background: transparent; resize: vertical; }
+  td.note textarea:hover, td.note textarea:focus { border-color: var(--bordo); background: var(--sup); }
   td.note textarea.salvato { border-color: var(--ok); }
-  button.pr { font: inherit; font-size: 12px; padding: 2px 8px; border: 1px solid var(--bordo); border-radius: 4px;
-    background: #fff; cursor: pointer; white-space: nowrap; }
-  button.pr:hover { border-color: var(--acc); color: var(--acc); }
-  details { margin-top: 4px; }
+  button.pr { font-size: 12px; padding: 4px 12px; border: 1px solid var(--bordo); border-radius: 999px;
+    background: var(--sup); cursor: pointer; white-space: nowrap; }
+  button.pr:hover { border-color: var(--acc); color: var(--acc); background: var(--acc-f); }
+  details { margin-top: 5px; }
+  details > button.pr, details > input.rich { margin: 8px 4px 0 0; }
   details summary { cursor: pointer; color: var(--acc); font-size: 12px; }
-  details pre { white-space: pre-wrap; font: 12px/1.4 Consolas, monospace; background: #f6f7f9;
-    padding: 8px; border-radius: 4px; margin: 4px 0 0; max-width: 640px; }
-  .fonte { display: inline-block; padding: 0 6px; border-radius: 8px; font-size: 11px; background: #eef1f5; color: var(--tenue); }
-  .fonte.teams { background: #ede9fe; color: #5b21b6; }
-  .fonte.mail { background: #e0f2fe; color: #075985; }
-  .el { border-left: 3px solid var(--bordo); padding: 4px 8px; margin: 6px 0; font-size: 13px; }
+  details pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 Consolas, monospace; background: var(--sup2);
+    padding: 10px 12px; border-radius: 10px; margin: 6px 0 0; max-width: 640px; }
+  .fonte { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; background: var(--sup2); color: var(--tenue); }
+  .fonte.teams { background: var(--viola-f); color: var(--viola); }
+  .fonte.mail { background: var(--cielo-f); color: var(--cielo); }
+  .el { border-left: 3px solid var(--bordo); padding: 4px 10px; margin: 8px 0; font-size: 13px; }
   .el .testa { color: var(--tenue); }
   .el pre { max-width: 760px; }
-  .thumbs img { max-height: 90px; margin: 4px 6px 0 0; border: 1px solid var(--bordo); border-radius: 4px; }
+  .thumbs img { max-height: 90px; margin: 4px 6px 0 0; border: 1px solid var(--bordo); border-radius: 8px; }
   .pri { white-space: nowrap; min-width: 130px; }
-  .pri select, .av select { font-size: 12px; padding: 1px 4px; }
-  .pri select { font-weight: 600; border-radius: 10px; }
-  .pri select.alta { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
-  .pri select.media { background: #fef3c7; color: #854d0e; border-color: #fcd34d; }
-  .pri select.bassa { background: #eef1f5; color: #475569; }
-  .pri .num, .av .num { white-space: normal; max-width: 190px; margin-top: 3px; }
+  .pri select, .av select { font-size: 12px; padding: 2px 6px; }
+  .pri select { font-weight: 600; border-radius: 999px; }
+  .pri select.alta { background: var(--err-f); color: var(--err); border-color: var(--err-b); }
+  .pri select.media { background: var(--avv-f); color: var(--avv); border-color: var(--avv-b); }
+  .pri select.bassa { background: var(--sup2); color: var(--tenue); }
+  .pri .num, .av .num { white-space: normal; max-width: 190px; margin-top: 4px; }
   .av { min-width: 130px; }
-  .barra { height: 6px; border-radius: 3px; background: #e2e8f0; margin: 5px 0; overflow: hidden; }
-  .barra i { display: block; height: 100%; background: var(--acc); }
+  .barra { height: 6px; border-radius: 999px; background: var(--sup2); margin: 5px 0 7px; overflow: hidden; }
+  .barra i { display: block; height: 100%; border-radius: 999px; background: var(--acc); }
   .barra i.cento { background: var(--ok); }
   .num { color: var(--tenue); font-size: 12px; white-space: nowrap; }
-  input.rich { width: 320px; font-size: 12px; padding: 2px 6px; }
+  input.rich { width: 320px; font-size: 12px; padding: 4px 10px; }
   .st { white-space: nowrap; font-size: 12px; color: var(--tenue); }
-  .st b { display: inline-block; padding: 1px 8px; border-radius: 10px; font-weight: 600; background: #dbeafe; color: #1e40af; }
-  .st b.lav { background: #dcfce7; color: var(--ok); }
-  .st b.lav::before { content: "● "; animation: batte 1.2s ease-in-out infinite; }
-  @keyframes batte { 50% { opacity: .25; } }
-  @media (prefers-reduced-motion: reduce) { .st b.lav::before { animation: none; } }
-  #quar { margin-bottom: 16px; background: #fff7ed; border: 1px solid #fdba74; border-radius: 6px; padding: 8px 12px; }
-  #quar summary { color: #9a3412; font-weight: 600; font-size: 14px; }
-  #quar .el { border-left-color: #fdba74; }
-  #quar ul { margin: 2px 0 0 18px; padding: 0; color: #9a3412; }
+  .st b { display: inline-block; padding: 2px 10px; border-radius: 999px; font-weight: 600; background: var(--acc-f); color: var(--acc); }
+  .st b.lav { background: var(--ok-f); color: var(--ok); }
+  .st b.lav::before { content: "● "; animation: batte 1.6s ease-in-out infinite; }
+  @keyframes batte { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
+  #quar { margin: 0 0 16px; background: var(--avv-f); border: 1px solid var(--avv-b); border-radius: 14px; padding: 10px 16px; }
+  #quar summary { color: var(--avv); font-weight: 600; font-size: 14px; }
+  #quar .el { border-left-color: var(--avv-b); }
+  #quar .num, #quar .testa { color: var(--testo); white-space: normal; }
+  #quar ul { margin: 2px 0 0 18px; padding: 0; color: var(--avv); }
 </style>
+<script>
+// tema: predefinito da config.json (utente.tema), scelta della pagina in localStorage; qui per non lampeggiare
+const TEMI = ["scuro", "chiaro", "sistema"], buio = matchMedia("(prefers-color-scheme: dark)"), radice = document.documentElement;
+const temaBase = TEMI.includes(radice.dataset.base) ? radice.dataset.base : "scuro";
+function temaScelto() { try { const t = localStorage.getItem("tema"); if (TEMI.includes(t)) return t; } catch (e) {} return temaBase; }
+function applicaTema() { const t = temaScelto(); radice.dataset.tema = t === "sistema" ? (buio.matches ? "scuro" : "chiaro") : t; }
+buio.addEventListener("change", applicaTema); applicaTema();
+</script>
 </head>
 <body>
 <header>
@@ -84,6 +119,11 @@
   </select>
   <span id="err"></span>
   <span id="conta"></span>
+  <select id="tema" aria-label="Tema" title="Tema">
+    <option value="scuro">Tema scuro</option>
+    <option value="chiaro">Tema chiaro</option>
+    <option value="sistema">Come Windows</option>
+  </select>
 </header>
 <main>
 <details id="quar" hidden><summary></summary><div id="quar-el"></div>
@@ -313,6 +353,13 @@ document.querySelectorAll("th").forEach(th => th.addEventListener("click", () =>
   disegna();
 }));
 ["testo", "cliente", "stato"].forEach(id => $(id).addEventListener("input", disegna));
+
+$("tema").value = temaScelto();
+$("tema").addEventListener("change", e => {
+  const t = e.target.value;             // uguale al predefinito: si torna a seguire config.json
+  try { t === temaBase ? localStorage.removeItem("tema") : localStorage.setItem("tema", t); } catch (err) {}
+  applicaTema();
+});
 
 carica();
 // ricarica ogni 60 s, ma non mentre scrivi una nota

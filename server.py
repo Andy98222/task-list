@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import db
 import dispatcher
+import ia
 import processi
 
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
@@ -23,6 +24,16 @@ def _versione():
 
 
 VERSIONE = _versione()       # letta all'avvio: e' quella del codice in esecuzione
+
+
+def pagina(cartella):
+    """index.html con il tema predefinito dell'utente (config.json > utente.tema: scuro, chiaro, sistema)."""
+    try:
+        tema = ia.utente_di(cartella).get("tema")
+    except ValueError:       # config.json non leggibile: la pagina si apre lo stesso
+        tema = None
+    with open(os.path.join(cartella, "index.html"), "rb") as f:
+        return f.read().replace(b"{tema}", (tema if tema in ("scuro", "chiaro", "sistema") else "sistema").encode())
 
 
 def crea_server(dbpath=os.path.join(CARTELLA, "task.db"), porta=PORTA, cartella=CARTELLA):
@@ -46,8 +57,7 @@ def crea_server(dbpath=os.path.join(CARTELLA, "task.db"), porta=PORTA, cartella=
             parti = [urllib.parse.unquote(p) for p in u.path.split("/") if p]
             try:
                 if not parti or parti == ["index.html"]:
-                    with open(os.path.join(cartella, "index.html"), "rb") as f:
-                        return self._invia(200, f.read(), "text/html; charset=utf-8")
+                    return self._invia(200, pagina(cartella), "text/html; charset=utf-8")
                 if parti == ["api", "quarantena"]:
                     with db.apri(dbpath) as con:
                         return self._json(200, db.quarantena(con))

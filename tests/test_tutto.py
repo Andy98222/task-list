@@ -350,6 +350,17 @@ class TestServer(Base):
                                      data=json.dumps({"codice": self.cod, "completato": True}).encode())
         self.assertEqual(json.loads(urllib.request.urlopen(req).read())["stato"], "completato")
 
+    def test_tema_predefinito_dal_config(self):
+        def base(cfg=None):
+            if cfg is not None:
+                with open(os.path.join(self.dir, "config.json"), "w", encoding="utf-8") as f:
+                    f.write(cfg)
+            return self.get("/").decode("utf-8").split('data-base="')[1].split('"')[0]
+        self.assertEqual(base(), "sistema")                                  # senza config
+        self.assertEqual(base('{"utente": {"tema": "scuro"}}'), "scuro")
+        self.assertEqual(base('{"utente": {"tema": "<x>"}}'), "sistema")     # valore non previsto
+        self.assertEqual(base("{rotto"), "sistema")
+
     def test_path_traversal(self):
         with self.assertRaises(urllib.error.HTTPError):
             self.get("/allegati/..%2F..%2Ftask.db")
@@ -358,8 +369,6 @@ class TestServer(Base):
         self.assertEqual(self.srv.server_address[0], "127.0.0.1")
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 import dispatcher  # noqa: E402
@@ -458,3 +467,7 @@ class TestApprovaMcp(unittest.TestCase):
             self.assertEqual(dispatcher.approva_mcp(d), [])
         finally:
             shutil.rmtree(d, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

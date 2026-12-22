@@ -17,8 +17,15 @@ Per ogni contesto restituisci:
   esattamente, oggetti SAP citati (programmi, classi, BAdI, tabelle, campi, transazioni, CR/trasporti,
   IDoc, API), dati di esempio (documenti, materiali, clienti, date, utenti), messaggi di errore testuali,
   regole funzionali, vincoli e scadenze, cosa consegnare e a chi rispondere, allegati/immagini (cita il
-  nome del file indicato nell'elemento). Elenchi puntati, in italiano, fino a ~3000 caratteri. Non
-  inventare nulla; se un'informazione manca e serve, scrivi "Da chiarire: ...".
+  nome del file indicato nell'elemento). Elenchi puntati, in italiano, fino a ~4000 caratteri. Non
+  inventare nulla. Chiudi il prompt con queste tre sezioni:
+  - "PAROLE DA NON INTERPRETARE": i termini del richiedente che decidono la soluzione, tra virgolette e alla
+    lettera; se un termine ha più letture tecniche elencale, senza scegliere;
+  - "DA VERIFICARE A SISTEMA": da 4 a 8 domande concrete a cui l'assistente deve rispondere da solo con codice,
+    dati, customizing o ruoli (dove si configura e quale strada è usata davvero; tutti i programmi coinvolti;
+    come si interviene in ciascuno; cosa succede se il valore è vuoto; se lo standard ha già il meccanismo);
+  - "DA CHIEDERE": solo ciò che nessun sistema può dire (decisioni, preferenze, casi di prova), con il nome di
+    chi può rispondere.
 
 Aggiungi i campi qui sotto. "valori_attuali" contiene quelli già registrati: confermali se gli elementi
 nuovi non li cambiano.

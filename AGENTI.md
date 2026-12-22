@@ -103,6 +103,8 @@ ambiguo il comando elenca i candidati: chiedi all'utente quale.
   dopo la fine della risposta e si annulla con `riapri`. La conversazione resta: `lavora` la riprende.
 - **Pulizia**: a ogni giro i contesti completati da più di 60 giorni vanno in
   `archivio\archivio_AAAAMM.zip` (dati e foto) e vengono cancellati.
+- **Tema della pagina**: predefinito in `config.json` → `utente.tema` (`scuro`, `chiaro`, `sistema`); il menu in alto a
+  destra lo cambia solo per quel browser.
 - **IA intercambiabile** (`config.json`):
   - `ia` è l'IA del giro automatico: un comando da terminale (claude, codex, gemini, ollama…) oppure
     un endpoint compatibile OpenAI;

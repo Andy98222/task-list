@@ -68,6 +68,7 @@ o per i clienti con un nome diverso, si usa la sezione `clienti` di `config.json
 2. Copia `config.example.json` in `config.json` e compila almeno:
    - `utente`: nome, email, ruolo, azienda (finiscono nei prompt dell'IA e nelle istruzioni agli agenti);
      `clienti_extra` per i clienti senza cartella (es. attività interne);
+     `tema` della pagina: `scuro`, `chiaro` o `sistema` (il menu in alto a destra lo cambia per quel browser);
    - `mail.inizio`: da quando leggere la posta al primo giro;
    - `ia`: l'IA del giro automatico (default `claude -p` con Opus).
 3. Teams (facoltativo, `teams.attivo`): `npm install playwright-core`, poi una prova con

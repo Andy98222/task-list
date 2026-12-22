@@ -5,6 +5,7 @@
     "email": "nome.cognome@azienda.it",
     "ruolo": "consulente/sviluppatore SAP ABAP",
     "azienda": "La tua azienda",
+    "tema": "sistema",
     "clienti_extra": [
       "Interno"
     ],
