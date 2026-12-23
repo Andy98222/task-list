@@ -92,6 +92,26 @@
           "Custom_ZaiRun"
         ],
         "_nota": "strumenti negati durante `task.py verifica` (lettura dello stato in SAP)"
+      },
+      "skill": {
+        "_nota": "ESEMPIO: metti i nomi delle tue skill. quando: mcp_env = variabile presente nel .mcp.json del cliente, mcp_server = nome del server, testo = titolo e richiesta (espressioni regolari); valgono tutte, {} = sempre. verifica: true = anche durante `task.py verifica`. Quelle non installate ma presenti in un marketplace vengono segnalate col comando, le altre si ignorano.",
+        "regole": [
+          {
+            "nome": "login-sso",
+            "perche": "login SSO e rinnovo dei cookie SAP",
+            "quando": {
+              "mcp_env": "SAP_COOKIE_FILE"
+            },
+            "verifica": true
+          },
+          {
+            "nome": "sviluppo-abap",
+            "perche": "guida dello sviluppo ABAP",
+            "quando": {
+              "testo": "svilupp|corregg|correzion|implement|refactor"
+            }
+          }
+        ]
       }
     },
     "codex": {

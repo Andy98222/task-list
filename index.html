@@ -327,6 +327,7 @@ $("righe").addEventListener("click", async e => {
     const j = await r.json();
     if (!r.ok) { $("err").textContent = "Agente non avviato: " + j.errore; return; }
     l.textContent = (j.modo === "riprendi" ? "Ripreso" : "Avviato") + " ✓"; if (rich) rich.value = "";
+    if ((j.skill_mancanti || []).length) $("err").textContent = "Skill da installare in Claude Code: " + j.skill_mancanti.join(" · ");
     setTimeout(() => l.textContent = "Apri agente", 2500); setTimeout(caricaAgenti, 4000);
     return;
   }

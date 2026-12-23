@@ -42,7 +42,9 @@ ambiguo il comando elenca i candidati: chiedi all'utente quale.
 - "Lavoriamo su X" / "apri l'agente per X": usa `lavora <rif>`. Si apre una scheda di Windows Terminal
   nella cartella del cliente, con la **sessione del contesto**: la prima volta è nuova, poi è sempre la
   stessa (`--resume`), quindi l'agente ricorda tutto. Il sistema/mandante SAP lo sceglie l'agente del
-  cliente in base ai server del suo `.mcp.json`. `--fondo` esegue senza finestra e salva la risposta
+  cliente in base ai server del suo `.mcp.json`. Le istruzioni elencano le **skill da caricare** scelte con le
+  regole di `config.json` (`agenti.claude.skill`); se una necessaria non è installata viene detto il comando:
+  riportalo all'utente, non installarla tu. `--fondo` esegue senza finestra e salva la risposta
   nel contesto.
 - Richiesta libera ("chiedi a ClienteA di…", "segnami da fare…"): usa `invia "..."`. Con `--lancia` apre anche
   l'agente.

@@ -372,6 +372,8 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
         print("%s %s: agente %s, sessione %s, cartella %s (avvio %s)" % (
             "Ripreso" if ris["modo"] in ("riprendi", "fondo") else "Avviato", ris["codice"], ris["agente"],
             ris["sessione"] or "-", ris["cartella"], ris["avvio"]))
+        for s in ris["skill_mancanti"]:
+            print("Skill da installare in Claude Code: " + s)
         if ris.get("risposta") is not None:
             print("\n--- RISPOSTA ---\n" + ris["risposta"])
 
