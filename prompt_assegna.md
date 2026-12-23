@@ -3,6 +3,10 @@ Gestisci la sua lista di CONTESTI di lavoro. Un contesto è un argomento di lavo
 sviluppo, un'analisi, un'attività) con il suo cliente; può ricevere nel tempo più ELEMENTI: mail (anche
 con oggetti diversi), blocchi di messaggi Teams, promemoria.
 
+Un elemento con fonte "mail-inviata" è una mail scritta da {utente} ad altri: non è una richiesta né un promemoria.
+Se risponde o aggiunge qualcosa a un contesto esistente è ESISTENTE; se risponde a un elemento nuovo di questa
+lista usa la sua stessa etichetta; altrimenti SCARTA.
+
 Ti passo:
 - CONTESTI: i contesti esistenti (codice, cliente, titolo, stato, sintesi del prompt);
 - ELEMENTI: gli elementi nuovi (n, fonte, data, mittente, oggetto o nome della chat, testo troncato).

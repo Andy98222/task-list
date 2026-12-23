@@ -4,14 +4,16 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
+import time
 import zipfile
 
 import avanzamento
+import ia
 
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
-DB = os.path.join(CARTELLA, "task.db")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS contesti (
@@ -62,6 +64,90 @@ CREATE INDEX IF NOT EXISTS ix_el_ctx ON elementi(contesto_id);
 """
 
 
+# ---------- dove sta l'archivio ----------
+
+def _nuovo(cartella):
+    """task.db in config.json > cartella_dati (fuori da OneDrive: la sincronizzazione puo' bloccarlo); None se manca."""
+    try:
+        d = ia.config(cartella).get("cartella_dati")
+    except FileNotFoundError:
+        return None
+    return os.path.join(os.path.expandvars(d), "task.db") if d else None
+
+
+def percorso(cartella=CARTELLA):
+    vecchio, nuovo = os.path.join(cartella, "task.db"), _nuovo(cartella)
+    if not nuovo or (os.path.exists(vecchio) and not os.path.exists(nuovo)):
+        return vecchio                             # non configurato, o non ancora spostato
+    if not os.path.exists(nuovo) and _copie(cartella):
+        raise RuntimeError("manca %s: ripristinalo dalla copia %s" % (nuovo, _copie(cartella)[-1]))
+    os.makedirs(os.path.dirname(nuovo), exist_ok=True)
+    return nuovo
+
+
+def _copie(cartella):
+    b = os.path.join(cartella, "backup")
+    return sorted(os.path.join(b, f) for f in (os.listdir(b) if os.path.isdir(b) else [])
+                  if re.fullmatch(r"task_copia_\d{8}\.db", f))
+
+
+def _copia(da, a):
+    """Copia coerente anche se qualcuno sta scrivendo; il file finale compare solo se e' integro."""
+    os.makedirs(os.path.dirname(a), exist_ok=True)
+    tmp = a + ".tmp"
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    with contextlib.closing(sqlite3.connect(da, timeout=30)) as s, contextlib.closing(sqlite3.connect(tmp)) as d:
+        s.backup(d)
+        if d.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise RuntimeError("copia di %s non integra" % da)
+    os.replace(tmp, a)
+
+
+def sposta(cartella=CARTELLA, attesa=10):
+    """Porta task.db nella cartella configurata. -> nuovo percorso, None se non c'e' niente da spostare.
+    Chi aveva gia' aperto il vecchio riceve un errore invece di scrivere in un file abbandonato."""
+    vecchio, nuovo = os.path.join(cartella, "task.db"), _nuovo(cartella)
+    if not nuovo or os.path.exists(nuovo) or not os.path.exists(vecchio):
+        return None
+    with contextlib.closing(sqlite3.connect(vecchio, timeout=30, isolation_level=None)) as con:
+        con.execute("BEGIN IMMEDIATE")                 # da qui nessun altro scrive
+        try:
+            if os.path.exists(nuovo):                  # spostato mentre si aspettava
+                con.execute("ROLLBACK")
+                return None
+            _copia(vecchio, os.path.join(cartella, "backup", "task_prima_dello_spostamento.db"))
+            _copia(vecchio, nuovo)
+            con.execute("ALTER TABLE contesti RENAME TO contesti_spostati")
+            con.execute("COMMIT")
+        except BaseException:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise
+    fine = time.monotonic() + attesa
+    for f in (vecchio, vecchio + "-wal", vecchio + "-shm"):
+        while os.path.exists(f):
+            try:
+                os.remove(f)
+            except OSError:                            # ancora aperto da qualcuno: resta li', non e' piu' usato
+                if time.monotonic() > fine:
+                    break
+                time.sleep(0.5)
+    return nuovo
+
+
+def copia_di_riserva(cartella=CARTELLA, oggi=None, tieni=7):
+    """Una copia al giorno in backup/, solo quando l'archivio sta fuori dalla cartella dell'app."""
+    p = percorso(cartella)
+    if p != _nuovo(cartella) or not os.path.exists(p):
+        return
+    a = os.path.join(cartella, "backup", "task_copia_%s.db" % (oggi or dt.date.today().isoformat()).replace("-", ""))
+    if not os.path.exists(a):
+        _copia(p, a)
+        for f in _copie(cartella)[:-tieni]:
+            os.remove(f)
+
+
 def adesso():
     return dt.datetime.now().strftime("%Y-%m-%d %H:%M")
 
@@ -88,8 +174,8 @@ def _migra(con):
 
 
 @contextlib.contextmanager
-def apri(path=DB):
-    con = sqlite3.connect(path, timeout=30)
+def apri(path=None):
+    con = sqlite3.connect(path or percorso(), timeout=30)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     con.execute("PRAGMA journal_mode = WAL")

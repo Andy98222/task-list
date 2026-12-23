@@ -1,14 +1,17 @@
 """Un giro: mail Outlook + Teams -> sicurezza (link disattivati, sospette in quarantena) -> IA (raggruppa
 per contesto) -> task.db. Pianificato ogni 10 minuti."""
+import contextlib
 import datetime as dt
 import json
 import logging
+import msvcrt
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 import db
 import ia
@@ -17,6 +20,8 @@ import sicurezza
 
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+RE_CITAZIONE = re.compile(r"^(?:-{3,}.*|(?:Da|From):[^\n]*\r?\n(?:Inviato|Data|Sent|Date):.*)$", re.I | re.M)
+MARGINE_INVIATE = dt.timedelta(hours=2)       # Outlook puo' mostrare in ritardo una mail inviata; i doppioni si saltano
 RE_CASE_SAP = re.compile(r"^\s*((r|re|i|fw|fwd)\s*:\s*)*case\s+\d+/\d{4}", re.I)
 
 
@@ -46,6 +51,31 @@ def estrai_mail(cartella, da, tmp, min_kb):
              "testo": m.get("corpo") or "", "link": "", "allegati": m.get("allegati") or []} for m in mail]
 
 
+def senza_citazione(testo):
+    """Solo cio' che l'utente ha scritto: la conversazione sotto e' gia' nota. Un inoltro senza testo resta intero."""
+    m = RE_CITAZIONE.search(testo)
+    return (testo[:m.start()].strip() if m else "") or testo
+
+
+def estrai_inviate(cartella, da):
+    fd, out = tempfile.mkstemp(suffix=".json")
+    os.close(fd)
+    try:
+        r = subprocess.run(["pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", _p(cartella, "estrai_inviate.ps1"),
+                            "-Da", da, "-Out", out, "-Me", ia.utente_di(cartella)["email"]],
+                           capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
+        if r.returncode != 0:
+            raise RuntimeError("estrazione inviate fallita: " + (r.stderr or r.stdout)[-400:])
+        with open(out, encoding="utf-8-sig") as f:
+            mail = json.load(f) or []
+    finally:
+        os.remove(out)
+    return [{"fonte": "mail-inviata", "rif": m["id"], "data": m["data_iso"][:16].replace("T", " "),
+             "data_iso": m["data_iso"], "mittente": "%s a %s" % (m["mittente"], m["a"]), "email": "",
+             "oggetto": m["oggetto"], "testo": senza_citazione(m["corpo"] or "")[:3000], "link": "",
+             "allegati": []} for m in mail]
+
+
 def estrai_teams(cartella, da, tmp, cfg_t):
     out = os.path.join(tmp, "teams.json")
     cmd = ["node", _p(cartella, "teams.js"), "leggi", "--da", da, "--out", out,
@@ -62,13 +92,14 @@ def estrai_teams(cartella, da, tmp, cfg_t):
 
 
 def giro(cartella=CARTELLA, cfg=None, estrai_m=estrai_mail, estrai_t=estrai_teams, esegui=None,
-         dbpath=None, valutatori=None):
+         dbpath=None, valutatori=None, estrai_i=estrai_inviate):
     cfg = cfg or ia.config(cartella)
-    dbpath = dbpath or _p(cartella, "task.db")
+    dbpath = dbpath or db.percorso(cartella)
     tmp = tempfile.mkdtemp(prefix="taskmail_")
     try:
         with db.apri(dbpath) as con:
             da_mail = db.leggi_stato(con, "ultimo_mail", cfg["mail"].get("inizio", "2026-11-23T00:00:00"))
+            da_inviate = db.leggi_stato(con, "ultimo_inviate", da_mail)
             primo_t = (dt.datetime.now() - dt.timedelta(days=cfg["teams"].get("giorni_primo_giro", 2)))
             da_teams = db.leggi_stato(con, "ultimo_teams", primo_t.strftime("%Y-%m-%dT%H:%M:%S"))
 
@@ -78,6 +109,16 @@ def giro(cartella=CARTELLA, cfg=None, estrai_m=estrai_mail, estrai_t=estrai_team
             elementi += m
             if m:
                 nuovo_stato["ultimo_mail"] = max(e["data_iso"] for e in m)
+        if cfg["mail"].get("inviate", True):
+            try:
+                inizio = dt.datetime.fromisoformat(da_inviate) - MARGINE_INVIATE
+                i = estrai_i(cartella, inizio.strftime("%Y-%m-%dT%H:%M:%S"))
+                # niente valutatori (le ha scritte l'utente), ma i link si disattivano come nelle altre
+                elementi += [dict(e, testo=sicurezza.disattiva(e["testo"]), oggetto=sicurezza.disattiva(e["oggetto"]))
+                             for e in i]
+                nuovo_stato["ultimo_inviate"] = max([da_inviate] + [e["data_iso"] for e in i])
+            except Exception as e:                      # come Teams: si riprova al giro dopo
+                logging.warning("posta inviata non letta: %s", str(e)[:400])
         if cfg["teams"].get("attivo", True):
             try:
                 fino, t = estrai_t(cartella, da_teams, tmp, cfg["teams"])
@@ -123,23 +164,81 @@ def giro(cartella=CARTELLA, cfg=None, estrai_m=estrai_mail, estrai_t=estrai_team
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def main():
-    logging.basicConfig(filename=_p(CARTELLA, "aggiorna.log"), level=logging.INFO,
-                        format="%(asctime)s %(levelname)s %(message)s", encoding="utf-8")
-    cfg = ia.config(CARTELLA)
+# ---------- un giro alla volta ----------
+
+@contextlib.contextmanager
+def _turno(cartella, attesa=2):
+    """True se il turno e' nostro. Il blocco e' del processo: se muore si libera da solo."""
+    f = open(os.path.join(os.path.dirname(db.percorso(cartella)), "giro.lock"), "a+")
+    fine, mio = time.monotonic() + attesa, False
     try:
-        with db.apri() as con:
-            a = db.archivia(con, giorni=cfg.get("giorni_archivio", 60))
-        if a:
-            logging.info("archiviati %d contesti completati da oltre %d giorni", a, cfg.get("giorni_archivio", 60))
-    except Exception:
-        logging.exception("archiviazione fallita")
+        while not mio:
+            try:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                mio = True
+            except OSError:
+                if time.monotonic() >= fine:
+                    break
+                time.sleep(0.2)
+        yield mio
+    finally:
+        if mio:
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        f.close()
+
+
+def stato_giro(cartella=CARTELLA):
+    with _turno(cartella, 0) as libero:
+        in_corso = not libero
+    with db.apri(db.percorso(cartella)) as con:
+        u = json.loads(db.leggi_stato(con, "ultimo_giro", "{}"))
+    return {"in_corso": in_corso, "fine": u.get("fine", ""), "ok": u.get("ok", True), "testo": u.get("testo", "")}
+
+
+def _descrivi(st):
+    parti = [(st["nuovi"], "nuovo", "nuovi"), (st["aggiornati"], "aggiornato", "aggiornati"),
+             (st["riaperti"], "riaperto", "riaperti")]
+    return ", ".join("%d %s" % (n, uno if n == 1 else tanti) for n, uno, tanti in parti if n) or "nessuna novità"
+
+
+def _giro_registrato(cartella, cfg, esegui_giro):
+    ok, testo = True, ""
     try:
-        logging.info("fine giro: %s", giro(cfg=cfg))
+        st = esegui_giro(cartella=cartella, cfg=cfg)
+        testo = _descrivi(st)
+        logging.info("fine giro: %s", st)
     except Exception:
+        ok, testo = False, "non riuscito: dettagli in aggiorna.log"
         logging.exception("giro fallito")
-        sys.exit(1)
+    with db.apri(db.percorso(cartella)) as con:
+        db.scrivi_stato(con, "ultimo_giro", json.dumps({"fine": db.adesso(), "ok": ok, "testo": testo},
+                                                       ensure_ascii=False))
+    return 0 if ok else 1
+
+
+def main(cartella=CARTELLA, esegui_giro=giro, attesa=2):
+    with _turno(cartella, attesa) as mio:
+        if not mio:
+            logging.info("un altro giro e' in corso: questo si ferma")
+            return 0
+        cfg = ia.config(cartella)
+        try:
+            db.copia_di_riserva(cartella)
+        except Exception:
+            logging.exception("copia di riserva fallita")
+        try:
+            with db.apri(db.percorso(cartella)) as con:
+                a = db.archivia(con, giorni=cfg.get("giorni_archivio", 60), cartella=cartella)
+            if a:
+                logging.info("archiviati %d contesti completati da oltre %d giorni", a, cfg.get("giorni_archivio", 60))
+        except Exception:
+            logging.exception("archiviazione fallita")
+        return _giro_registrato(cartella, cfg, esegui_giro)
 
 
 if __name__ == "__main__":
-    main()
+    logging.basicConfig(filename=_p(CARTELLA, "aggiorna.log"), level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s", encoding="utf-8")
+    sys.exit(main())

@@ -5,7 +5,8 @@ Lista personale dei lavori dell'utente, organizzata per **contesti**. Un contest
 mail, blocchi di chat Teams, richieste manuali e risposte degli agenti, con le loro immagini.
 
 Cartella: quella di questo file (dentro la radice dei clienti, es. `Clienti\_task-list\`).
-Dati: `task.db` (SQLite). **Non modificarlo a mano: usa sempre `python task.py ...`** da questa cartella.
+Dati: `task.db` (SQLite) nella cartella indicata da `config.json` → `cartella_dati`, fuori da OneDrive; ogni giorno
+una copia in `backup/` (le ultime 7). Immagini in `allegati/`. **Non modificarlo a mano: usa sempre `python task.py ...`** da questa cartella.
 Pagina: `task.bat` → http://127.0.0.1:8765
 
 ## Comandi
@@ -78,6 +79,9 @@ ambiguo il comando elenca i candidati: chiedi all'utente quale.
 - **Giro automatico** (`aggiorna.py`, attività pianificata Windows `TaskDaMail` ogni 10 minuti, log in
   `aggiorna.log`):
   - legge le mail nuove di Outlook (con le immagini allegate da 20 KB in su);
+  - legge la posta inviata (`estrai_inviate.ps1`, si spegne con `mail.inviate: false`): aggiorna i contesti
+    esistenti, per esempio con chi si aspetta, ma non ne apre di nuovi e non riapre quelli chiusi. Una mail con
+    invio programmato conta solo dall'ora in cui parte;
   - legge le 50 conversazioni Teams più recenti: chat 1:1, di gruppo e di riunione, più i messaggi dei
     canali che menzionano l'utente, con le immagini;
   - **sicurezza** (`sicurezza.py`, config `sicurezza`): i link delle mail diventano non cliccabili
@@ -90,6 +94,7 @@ ambiguo il comando elenca i candidati: chiedi all'utente quale.
     fallisce il giro non scrive e riprova al giro dopo;
   - l'IA assegna ogni elemento a un contesto esistente, ne apre uno nuovo o lo scarta, poi riscrive il
     prompt dei contesti toccati. Un contesto chiuso che riceve un elemento nuovo si riapre.
+- **Aggiorna ora** (pagina): avvia subito lo stesso giro. Ne gira uno alla volta, anche con quello pianificato.
 - **Priorità** (`avanzamento.py`): l'IA del giro rileva scadenza, urgenza e chi si aspetta; il livello si calcola
   a ogni lettura, quindi le scadenze salgono da sole. Vale la prima regola: impostata a mano; scadenza entro
   domani o passata = alta; in attesa di altri o al 100% = bassa; urgenza alta = alta; scadenza entro 5 giorni o

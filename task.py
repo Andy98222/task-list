@@ -100,7 +100,7 @@ def _rigenera(con, cod, elementi_nuovi, cfg, cartella):
 def main(argv=None, cartella=CARTELLA, dbpath=None):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    dbpath = dbpath or os.path.join(cartella, "task.db")
+    dbpath = dbpath or db.percorso(cartella)
     ap = argparse.ArgumentParser(description="Task list")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("lista")

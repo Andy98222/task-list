@@ -6,6 +6,10 @@ In caso di contrasto vale questo ordine: "decisioni" (stabilite da {utente}), po
 analizzato o fatto; tra due note vale la più recente), poi il prompt attuale. Se un elemento nuovo contraddice una
 decisione, la decisione resta e il contrasto va scritto in "DA CHIEDERE".
 
+Un elemento con fonte "mail-inviata" è una mail che {utente} ha già spedito: registra nel prompt cosa ha comunicato e
+quando, togli da "DA CHIEDERE" le domande già fatte e, se ora tocca al destinatario rispondere o agire, indicalo in
+"in_attesa_di". Quando la risposta arriva, "in_attesa_di" torna vuoto.
+
 Per ogni contesto restituisci:
 - "chiave": la chiave che ti passo (codice o etichetta N1..), identica;
 - "cliente": uno dei clienti noti, scritto esattamente così: {clienti}. Se non si capisce "".

@@ -187,7 +187,7 @@ Non usare i comandi della Task list: l'esito lo registra l'app. Rispondi SOLO co
 def verifica(cod, cfg=None, cartella=CARTELLA, dbpath=None, avvia=None):
     """L'agente del cliente legge lo stato in SAP, senza finestra; la fase la scrive l'app.
     -> dict: esito 'scritta' | 'fissata' | 'non determinata', fase, motivo"""
-    dbpath = dbpath or os.path.join(cartella, "task.db")
+    dbpath = dbpath or db.percorso(cartella)
     r = lavora(cod, richiesta=RICHIESTA_VERIFICA, fondo=True, cfg=cfg, cartella=cartella, dbpath=dbpath,
                avvia=avvia, sola_lettura=True)
     dati = ia.estrai_json(r["risposta"])
@@ -324,7 +324,7 @@ def lavora(cod, richiesta="", fondo=False, cliente=None, agente=None, cfg=None, 
     """Apre/riprende l'agente del contesto. fondo=True: esegue senza finestra e salva la risposta come
     elemento del contesto. Ritorna un dict con quello che e' stato fatto."""
     cfg = cfg or ia.config(cartella)
-    dbpath = dbpath or os.path.join(cartella, "task.db")
+    dbpath = dbpath or db.percorso(cartella)
     avvia = avvia or _avvia
     with db.apri(dbpath) as con:
         con.executescript(SCHEMA_SESSIONI)

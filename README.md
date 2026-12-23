@@ -12,6 +12,8 @@ all'assistente a usarla.
 - **Raccoglie.** Ogni 10 minuti legge le mail nuove e le 50 conversazioni Teams più recenti (chat 1:1, di
   gruppo e di riunione, più i messaggi dei canali in cui sei menzionato). Un'IA tiene solo il lavoro vero
   (sviluppi, analisi, bug) e scarta newsletter, notifiche, chiacchiere, amministrazione.
+- **Segue le tue risposte.** Legge anche la posta inviata: il contesto sa cosa hai già risposto e chi si aspetta. Non
+  apre contesti nuovi, e una mail con invio programmato conta solo da quando parte.
 - **Raggruppa.** Ogni lavoro è un **contesto**: cliente, titolo e un prompt che riassume tutto e si aggiorna a
   ogni elemento nuovo (mail, blocco di chat, richiesta tua, risposta di un agente). Se arriva qualcosa su un
   contesto chiuso, si riapre. Gli screenshot di mail e chat vengono salvati e collegati.
@@ -88,6 +90,7 @@ Test: `python -m unittest discover -s tests` (non toccano Outlook, Teams né l'I
 | Cosa | Come |
 |---|---|
 | vedere i contesti, prompt, elementi e foto | pagina (`task.bat`) o `python task.py lista` / `mostra <rif>` |
+| leggere subito mail e Teams | «Aggiorna ora» nella pagina (lo stesso giro che parte ogni 10 minuti) |
 | aprire o riprendere l'agente di un contesto | «Apri agente» nella pagina, o `python task.py lavora <rif> [--richiesta "..."]` |
 | far lavorare l'agente senza finestra | `python task.py lavora <rif> --fondo` (la risposta finisce nel contesto) |
 | richiesta libera al dispatcher | `python task.py invia "controlla la nota 1234567 per ClienteA" --lancia` |
@@ -117,7 +120,11 @@ bat funziona come prima.
 
 ## Dati e privacy
 
-Restano tutti sul PC, nella cartella dell'app, e sono esclusi da git (`.gitignore`): `config.json`, `task.db`,
+L'archivio `task.db` sta nella cartella indicata da `cartella_dati` in `config.json` (di norma `%LOCALAPPDATA%\task-mail`):
+in una cartella sincronizzata, come OneDrive, rischia blocchi e conflitti. Ogni giorno ne va una copia in `backup\`
+(le ultime 7). Se `task.db` era nella cartella dell'app, `task.bat` lo sposta da solo al primo avvio.
+
+Il resto è nella cartella dell'app ed è escluso da git (`.gitignore`): `config.json`,
 `accessi.json`, `allegati\`, `sessioni\`, `archivio\`, `aggiorna.log`. Il profilo Edge di Teams (cookie di
 sessione) sta in `%LOCALAPPDATA%\task-mail\profilo-teams`, fuori dalle cartelle sincronizzate. I testi di mail e
 chat vengono inviati all'IA configurata in `ia`: scegline una ammessa per quei dati.
@@ -132,7 +139,7 @@ lettura, salvo tua richiesta esplicita.
 | File | Ruolo |
 |---|---|
 | `aggiorna.py` | giro automatico: mail + Teams → IA → contesti; archiviazione |
-| `estrai_mail.ps1`, `teams.js` | lettura di Outlook (COM) e Teams (Edge headless, API chat) |
+| `estrai_mail.ps1`, `estrai_inviate.ps1`, `teams.js` | lettura di Outlook (COM), posta inviata compresa, e Teams (Edge headless, API chat) |
 | `raggruppa.py`, `prompt_assegna.md`, `prompt_contesto.md` | assegnazione ai contesti e riscrittura del prompt |
 | `avanzamento.py`, `prompt_segnali.md`, `prompt_valuta.md` | percentuale e priorità dei contesti |
 | `sicurezza.py`, `prompt_sicurezza.md` | link disattivati e quarantena delle mail sospette |

@@ -206,7 +206,7 @@ def chiudi_quando_fermo(cod, cartella=CARTELLA, attesa=ATTESA_S, massimo=ATTESA_
     inizio = fermo_da = time.monotonic()
     while time.monotonic() - inizio < massimo:
         time.sleep(passo)
-        with db.apri(os.path.join(cartella, "task.db")) as con:
+        with db.apri(db.percorso(cartella)) as con:
             c = db.contesto(con, cod)
         if not c or c["stato"] != "completato":
             return 0

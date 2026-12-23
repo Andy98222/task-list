@@ -12,6 +12,7 @@
     "_nota": "clienti_extra: clienti senza cartella sotto la radice (es. attività interne)."
   },
   "clienti_radice": "..",
+  "cartella_dati": "%LOCALAPPDATA%\\task-mail",
   "agente_default": "claude",
   "terminale": [
     "wt",
@@ -217,7 +218,8 @@
   "mail": {
     "attivo": true,
     "inizio": "2026-01-01T00:00:00",
-    "immagini_min_kb": 20
+    "immagini_min_kb": 20,
+    "inviate": true
   },
   "teams": {
     "attivo": true,

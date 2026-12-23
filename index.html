@@ -60,6 +60,8 @@
   button.pr { font-size: 12px; padding: 4px 12px; border: 1px solid var(--bordo); border-radius: 999px;
     background: var(--sup); cursor: pointer; white-space: nowrap; }
   button.pr:hover { border-color: var(--acc); color: var(--acc); background: var(--acc-f); }
+  #aggiorna { font-size: 14px; padding: 7px 16px; border-radius: 10px; }
+  button.pr:disabled { opacity: .6; cursor: default; }
   details { margin-top: 5px; }
   details > button.pr, details > input.rich { margin: 8px 4px 0 0; }
   details summary { cursor: pointer; color: var(--acc); font-size: 12px; }
@@ -68,6 +70,7 @@
   details pre.dec { background: var(--ok-f); color: var(--testo); }
   .fonte { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; background: var(--sup2); color: var(--tenue); }
   .fonte.teams { background: var(--viola-f); color: var(--viola); }
+  .fonte.mail-inviata { background: var(--ok-f); color: var(--ok); }
   .fonte.mail { background: var(--cielo-f); color: var(--cielo); }
   .el { border-left: 3px solid var(--bordo); padding: 4px 10px; margin: 8px 0; font-size: 13px; }
   .el .testa { color: var(--tenue); }
@@ -120,6 +123,8 @@ buio.addEventListener("change", applicaTema); applicaTema();
   </select>
   <span id="err"></span>
   <span id="conta"></span>
+  <span id="giro" class="num" role="status"></span>
+  <button id="aggiorna" class="pr" title="Legge adesso mail e Teams, come il giro automatico ogni 10 minuti">Aggiorna ora</button>
   <select id="tema" aria-label="Tema" title="Tema">
     <option value="scuro">Tema scuro</option>
     <option value="chiaro">Tema chiaro</option>
@@ -357,6 +362,28 @@ document.querySelectorAll("th").forEach(th => th.addEventListener("click", () =>
 }));
 ["testo", "cliente", "stato"].forEach(id => $(id).addEventListener("input", disegna));
 
+// giro di mail e Teams: lo stesso dell'attivita' pianificata, avviato dal tasto o partito da solo
+let giroInCorso = false;
+async function statoGiro(metodo = "GET") {
+  let s;
+  try {
+    const r = await fetch("/api/aggiorna", {method: metodo, cache: "no-store"});
+    if (r.status === 404) return;            // server ancora da riavviare
+    s = await r.json();
+    if (!r.ok) throw new Error(s.errore);
+  } catch (e) { if (metodo === "POST") $("err").textContent = "Aggiornamento non avviato: " + e.message; return; }
+  const finito = giroInCorso && !s.in_corso;
+  giroInCorso = s.in_corso;
+  $("aggiorna").disabled = s.in_corso;
+  $("aggiorna").textContent = s.in_corso ? "Aggiorno…" : "Aggiorna ora";
+  $("giro").textContent = s.in_corso ? "leggo mail e Teams, può servire qualche minuto"
+    : s.fine ? `${s.fine.slice(11)} · ${s.testo}` : "";
+  $("giro").title = s.fine ? "Ultimo aggiornamento: " + s.fine : "";
+  if (finito && !scrivendo()) carica();
+}
+$("aggiorna").addEventListener("click", () => statoGiro("POST"));
+statoGiro();
+
 $("tema").value = temaScelto();
 $("tema").addEventListener("change", e => {
   const t = e.target.value;             // uguale al predefinito: si torna a seguire config.json
@@ -367,7 +394,7 @@ $("tema").addEventListener("change", e => {
 carica();
 // ricarica ogni 60 s, ma non mentre scrivi una nota
 setInterval(() => { if (!scrivendo()) carica(); }, 60000);
-setInterval(() => { if (!document.hidden) caricaAgenti(); }, 5000);
+setInterval(() => { if (!document.hidden) { caricaAgenti(); statoGiro(); } }, 5000);
 </script>
 </body>
 </html>

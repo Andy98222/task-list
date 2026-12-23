@@ -5,10 +5,12 @@ import mimetypes
 import os
 import subprocess
 import sys
+import threading
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import aggiorna
 import db
 import dispatcher
 import ia
@@ -36,8 +38,22 @@ def pagina(cartella):
         return f.read().replace(b"{tema}", (tema if tema in ("scuro", "chiaro", "sistema") else "sistema").encode())
 
 
-def crea_server(dbpath=os.path.join(CARTELLA, "task.db"), porta=PORTA, cartella=CARTELLA):
+def _avvia_giro():
+    """Lo stesso giro dell'attivita' pianificata, in un processo a parte."""
+    return subprocess.Popen([sys.executable, os.path.join(CARTELLA, "aggiorna.py")], cwd=CARTELLA,
+                            creationflags=ia.NO_WINDOW)
+
+
+def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_giro):
+    dbpath = dbpath or db.percorso(cartella)
     radice_all = os.path.realpath(os.path.join(cartella, "allegati"))
+
+    avviato, uno_alla_volta = [], threading.Lock()
+
+    def stato_giro():
+        s = aggiorna.stato_giro(cartella)
+        # appena avviato il processo non ha ancora preso il turno: conta anche se e' vivo
+        return dict(s, in_corso=s["in_corso"] or bool(avviato and avviato[-1].poll() is None))
 
     class H(BaseHTTPRequestHandler):
         def _invia(self, codice, b, tipo):
@@ -68,6 +84,8 @@ def crea_server(dbpath=os.path.join(CARTELLA, "task.db"), porta=PORTA, cartella=
                     return self._json(200, [dict(r, agente=vivi.get(r["codice"], "")) for r in righe])
                 if parti == ["api", "versione"]:
                     return self._json(200, {"versione": VERSIONE, "pid": os.getpid()})
+                if parti == ["api", "aggiorna"]:
+                    return self._json(200, stato_giro())
                 if parti == ["api", "agenti"]:
                     return self._json(200, processi.stati(cartella))
                 if len(parti) == 3 and parti[:2] == ["api", "contesti"]:
@@ -87,6 +105,14 @@ def crea_server(dbpath=os.path.join(CARTELLA, "task.db"), porta=PORTA, cartella=
                 self._json(500, {"errore": str(e)})
 
         def do_POST(self):
+            if urllib.parse.urlparse(self.path).path == "/api/aggiorna":
+                try:
+                    with uno_alla_volta:
+                        if not stato_giro()["in_corso"]:
+                            avviato[:] = [avvia_giro()]
+                    return self._json(200, stato_giro())
+                except Exception as e:
+                    return self._json(500, {"errore": str(e)})
             if urllib.parse.urlparse(self.path).path == "/api/lavora":
                 try:
                     n = int(self.headers.get("Content-Length", 0))
@@ -131,23 +157,38 @@ def crea_server(dbpath=os.path.join(CARTELLA, "task.db"), porta=PORTA, cartella=
 
 
 def assicura():
-    """Per task.bat: exit 0 se il server in esecuzione e' aggiornato, 1 se va avviato (fermando quello vecchio)."""
+    """Per task.bat: exit 0 se il server in esecuzione e' aggiornato, 1 se va avviato (fermando quello vecchio).
+    A server fermo sposta l'archivio, se config.json > cartella_dati lo chiede."""
+    if _server_aggiornato() and db.percorso() == (db._nuovo(CARTELLA) or db.percorso()):
+        return 0
+    _ferma_server()
+    try:
+        p = db.sposta()
+        if p:
+            print("Archivio spostato in " + p)
+    except Exception as e:           # resta dov'era e si riprova al prossimo avvio
+        print("Archivio non spostato: %s" % e)
+    return 1
+
+
+def _server_aggiornato():
     try:
         with urllib.request.urlopen("http://127.0.0.1:%d/api/contesti" % PORTA, timeout=5) as r:
             r.read(1)
     except OSError:
-        return 1
+        return False
     try:
         with urllib.request.urlopen("http://127.0.0.1:%d/api/versione" % PORTA, timeout=5) as r:
-            if json.load(r)["versione"] == VERSIONE:
-                return 0
+            return json.load(r)["versione"] == VERSIONE
     except (OSError, ValueError, KeyError):
-        pass                 # server di prima della v3: non conosce /api/versione
+        return False         # server di prima della v3: non conosce /api/versione
+
+
+def _ferma_server():
     ps = ("Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort %d -State Listen | ForEach-Object { "
           "Get-CimInstance Win32_Process -Filter ('ProcessId=' + $_.OwningProcess) } | "
           "Where-Object { $_.CommandLine -like '*server.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }" % PORTA)
     subprocess.run(["powershell", "-NoProfile", "-Command", ps], timeout=30)
-    return 1
 
 
 if __name__ == "__main__":

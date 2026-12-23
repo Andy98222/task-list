@@ -72,6 +72,11 @@ def assegna(elementi, candidati, cfg_ia=None, esegui=None, cartella=CARTELLA, te
             if az == "nuovo" and not ch:
                 ch = "X%d" % n
             out[n] = (az, ch)
+        # una mail inviata dall'utente aggiorna un lavoro, da sola non ne apre uno
+        aperti = {ch for n, (az, ch) in out.items() if az == "nuovo" and elementi[n]["fonte"] != "mail-inviata"}
+        for n, (az, ch) in out.items():
+            if az == "nuovo" and elementi[n]["fonte"] == "mail-inviata" and ch not in aperti:
+                out[n] = ("scarta", "")
         mancanti = set(range(len(elementi))) - set(out)
         if mancanti:
             raise ValueError("elementi senza decisione: %s" % sorted(mancanti))
@@ -160,7 +165,7 @@ def elabora(con, elementi, cfg, esegui=None, cartella=CARTELLA):
             campi = dict(t)
             if attuali[ch]["cliente"] and not t["cliente"]:
                 campi["cliente"] = attuali[ch]["cliente"]
-            if attuali[ch]["stato"] == "completato":
+            if attuali[ch]["stato"] == "completato" and any(e["fonte"] != "mail-inviata" for e in els):
                 campi.update(stato="aperto", data_completamento="")
                 segnali = {"fase": "nessuna", "fase_motivo": "riaperto da un messaggio nuovo", **segnali}
                 st["riaperti"] += 1

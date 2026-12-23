@@ -3,6 +3,7 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -19,7 +20,7 @@ import server  # noqa: E402
 import sicurezza  # noqa: E402
 import task as taskcli  # noqa: E402
 
-CFG = {"ia": {"tipo": "cli", "comando": ["finta"]}, "mail": {"attivo": True}, "teams": {"attivo": True},
+CFG = {"ia": {"tipo": "cli", "comando": ["finta"]}, "mail": {"attivo": True, "inviate": False}, "teams": {"attivo": True},
        "lotto": 10, "testo_max": 3000, "giorni_contesti_chiusi": 30, "giorni_archivio": 60}
 
 
@@ -369,6 +370,197 @@ class TestServer(Base):
         self.assertEqual(self.srv.server_address[0], "127.0.0.1")
 
 
+
+
+def inviata(i, oggetto, testo="ok"):
+    return dict(mail(i, oggetto), fonte="mail-inviata", rif="S%d" % i, email="", testo=testo)
+
+
+class TestInviate(Base):
+    CFG = dict(CFG, mail={"attivo": True, "inviate": True})
+
+    def setUp(self):
+        super().setUp()
+        with db.apri(self.db) as con:
+            self.cod = db.nuovo_contesto(con, "s", "ClienteA", "Titolo", "prompt")["codice"]
+
+    def giro_i(self, inviate, ia_finta, ricevute=()):
+        def estrai(cartella, da):
+            self.da = da
+            if isinstance(inviate, Exception):
+                raise inviate
+            return list(inviate)
+        return aggiorna.giro(self.dir, self.CFG, estrai_m=lambda *a: list(ricevute),
+                             estrai_t=lambda *a: ("2026-12-21T12:00:00", []), estrai_i=estrai,
+                             esegui=ia_finta, dbpath=self.db, valutatori=[])
+
+    def contesti(self):
+        with db.apri(self.db) as con:
+            return db.lista(con, "tutti")
+
+    def test_si_aggancia_al_contesto_con_i_link_disattivati(self):
+        self.giro_i([inviata(1, "R: x", "vedi https://clientea.it/doc")], IAFinta([("esistente", self.cod)]))
+        with db.apri(self.db) as con:
+            el = db.elementi(con, self.cod)
+            self.assertEqual(db.leggi_stato(con, "ultimo_inviate"), "2026-12-21T10:00:00")
+        self.assertEqual((el[0]["fonte"], el[0]["testo"]), ("mail-inviata", "vedi hxxps://clientea[.]it/doc"))
+
+    def test_da_sola_non_apre_contesti(self):
+        st = self.giro_i([inviata(1, "auguri")], IAFinta([("nuovo", "N1")]))
+        self.assertEqual((st["nuovi"], st["scartati"]), (0, 1))
+        self.assertEqual(len(self.contesti()), 1)
+
+    def test_segue_la_mail_ricevuta_che_apre_il_contesto(self):
+        self.giro_i([inviata(2, "R: y")], IAFinta([("nuovo", "N1"), ("nuovo", "N1")]), [mail(1, "y")])
+        self.assertEqual(sorted(r["n_elementi"] for r in self.contesti()), [0, 2])
+
+    def test_non_riapre_un_contesto_chiuso(self):
+        with db.apri(self.db) as con:
+            db.imposta_completato(con, self.cod, True)
+        st = self.giro_i([inviata(1, "R: x")], IAFinta([("esistente", self.cod)]))
+        self.assertEqual(st["riaperti"], 0)
+        self.assertEqual((self.contesti()[0]["stato"], self.contesti()[0]["n_elementi"]), ("completato", 1))
+
+    def test_in_errore_non_ferma_le_ricevute(self):
+        self.giro_i(RuntimeError("giu'"), IAFinta([("esistente", self.cod)]), [mail(1, "x")])
+        self.assertEqual(self.contesti()[0]["n_elementi"], 1)
+
+    def test_riparte_con_due_ore_di_margine_senza_doppioni(self):
+        self.giro_i([inviata(1, "R: x")], IAFinta([("esistente", self.cod)]))
+        finta = IAFinta([])
+        self.giro_i([inviata(1, "R: x")], finta)
+        self.assertEqual(self.da, "2026-12-21T08:00:00")
+        self.assertEqual(finta.chiamate, [])
+
+    def test_toglie_la_conversazione_citata(self):
+        for t in ("Mia risposta\n\nDa: Anna <m@x.it>\nInviato: ieri\nvecchio",
+                  "Mia risposta\r\n\r\nFrom: Anna\r\nSent: ieri\r\nvecchio",
+                  "Mia risposta\n-----Messaggio originale-----\nvecchio"):
+            self.assertEqual(aggiorna.senza_citazione(t), "Mia risposta")
+        self.assertEqual(aggiorna.senza_citazione("Leggo da: qui"), "Leggo da: qui")
+        inoltro = "Da: Anna\nInviato: ieri\ntesto"
+        self.assertEqual(aggiorna.senza_citazione(inoltro), inoltro)
+
+
+class TestAggiornaOra(Base):
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.dir, "config.json"), "w", encoding="utf-8") as f:
+            json.dump(CFG, f)
+
+    def esito(self):
+        return aggiorna.stato_giro(self.dir)
+
+    def test_esito_registrato(self):
+        self.assertEqual(self.esito(), {"in_corso": False, "fine": "", "ok": True, "testo": ""})
+        self.assertEqual(aggiorna.main(self.dir, lambda **k: {"scartati": 4, "nuovi": 1, "aggiornati": 2, "riaperti": 0}), 0)
+        self.assertEqual((self.esito()["ok"], self.esito()["testo"]), (True, "1 nuovo, 2 aggiornati"))
+        aggiorna.main(self.dir, lambda **k: {"scartati": 4, "nuovi": 0, "aggiornati": 0, "riaperti": 0})
+        self.assertEqual(self.esito()["testo"], "nessuna novità")
+
+    def test_errore_registrato(self):
+        def rotto(**k):
+            raise RuntimeError("Outlook giu'")
+        self.assertEqual(aggiorna.main(self.dir, rotto), 1)
+        self.assertFalse(self.esito()["ok"])
+        self.assertFalse(self.esito()["in_corso"])
+
+    def test_due_giri_insieme_no(self):
+        fatti = []
+
+        def lungo(**k):
+            self.assertTrue(self.esito()["in_corso"])
+            fatti.append(aggiorna.main(self.dir, lambda **k: fatti.append("doppio"), attesa=0))
+            return {"scartati": 0, "nuovi": 0, "aggiornati": 0, "riaperti": 0}
+        aggiorna.main(self.dir, lungo)
+        self.assertEqual(fatti, [0])
+
+    def test_tasto_della_pagina(self):
+        avvii = []
+
+        class Finto:
+            vivo = True
+
+            def poll(self):
+                return None if self.vivo else 0
+        p = Finto()
+        srv = server.crea_server(self.db, 0, self.dir, avvia_giro=lambda: avvii.append(1) or p)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        url = "http://127.0.0.1:%d/api/aggiorna" % srv.server_address[1]
+
+        def chiama(metodo):
+            return json.loads(urllib.request.urlopen(urllib.request.Request(url, method=metodo)).read())
+        try:
+            self.assertFalse(chiama("GET")["in_corso"])
+            self.assertTrue(chiama("POST")["in_corso"])
+            self.assertTrue(chiama("POST")["in_corso"])          # secondo clic: resta un giro solo
+            self.assertEqual(len(avvii), 1)
+            p.vivo = False
+            self.assertFalse(chiama("GET")["in_corso"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
+class TestPercorsoDati(Base):
+    def setUp(self):
+        super().setUp()
+        self.dati = os.path.join(self.dir, "locale")
+        with db.apri(self.db) as con:
+            self.cod = db.nuovo_contesto(con, "s", "ClienteA", "Titolo", "prompt")["codice"]
+
+    def configura(self):
+        with open(os.path.join(self.dir, "config.json"), "w", encoding="utf-8") as f:
+            json.dump({"cartella_dati": self.dati}, f)
+
+    def test_senza_configurazione_resta_nella_cartella(self):
+        self.assertEqual(db.percorso(self.dir), self.db)
+        self.assertIsNone(db.sposta(self.dir))
+
+    def test_spostamento(self):
+        self.configura()
+        self.assertEqual(db.percorso(self.dir), self.db)            # finche' non e' spostato vale il vecchio
+        nuovo = os.path.join(self.dati, "task.db")
+        self.assertEqual(db.sposta(self.dir), nuovo)
+        self.assertEqual(db.percorso(self.dir), nuovo)
+        self.assertFalse(os.path.exists(self.db))
+        for p in (nuovo, os.path.join(self.dir, "backup", "task_prima_dello_spostamento.db")):
+            with db.apri(p) as con:
+                self.assertEqual(db.contesto(con, self.cod)["titolo"], "Titolo")
+        self.assertIsNone(db.sposta(self.dir))
+
+    def test_chi_scrive_durante_lo_spostamento_riceve_errore(self):
+        self.configura()
+        with contextlib.closing(sqlite3.connect(self.db)) as aperta:
+            aperta.execute("SELECT * FROM contesti").fetchall()
+            db.sposta(self.dir, attesa=0)
+            with self.assertRaises(sqlite3.OperationalError):
+                aperta.execute("UPDATE contesti SET titolo='perso'")
+
+    def test_errore_a_meta_lascia_tutto_come_prima(self):
+        self.configura()
+        orig, db.os.replace = os.replace, lambda *a: (_ for _ in ()).throw(OSError("disco"))
+        try:
+            with self.assertRaises(OSError):
+                db.sposta(self.dir)
+        finally:
+            db.os.replace = orig
+        self.assertEqual(db.percorso(self.dir), self.db)
+        with db.apri(self.db) as con:
+            self.assertTrue(db.contesto(con, self.cod))
+
+    def test_copia_giornaliera_e_db_sparito(self):
+        self.configura()
+        nuovo = db.sposta(self.dir)
+        for g in range(1, 10):
+            db.copia_di_riserva(self.dir, "2026-12-%02d" % g)
+        copie = sorted(f for f in os.listdir(os.path.join(self.dir, "backup")) if f.startswith("task_copia_"))
+        self.assertEqual((len(copie), copie[0], copie[-1]), (7, "task_copia_20261203.db", "task_copia_20261209.db"))
+        with db.apri(os.path.join(self.dir, "backup", copie[-1])) as con:
+            self.assertTrue(db.contesto(con, self.cod))
+        os.remove(nuovo)
+        with self.assertRaises(RuntimeError):                       # mai ripartire in silenzio da un archivio vuoto
+            db.percorso(self.dir)
 
 
 class TestDecisioni(Base):
