@@ -17,6 +17,7 @@ import db
 import ia
 import raggruppa
 import sicurezza
+import timesheet
 
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -88,7 +89,7 @@ def estrai_teams(cartella, da, tmp, cfg_t):
         raise RuntimeError("Teams (exit %s): %s" % (r.returncode, (r.stderr or r.stdout)[-500:]))
     with open(out, encoding="utf-8") as f:
         d = json.load(f)
-    return d["fino"], d["elementi"]
+    return d["fino"], d["elementi"], d.get("chiamate") or []
 
 
 def giro(cartella=CARTELLA, cfg=None, estrai_m=estrai_mail, estrai_t=estrai_teams, esegui=None,
@@ -103,7 +104,7 @@ def giro(cartella=CARTELLA, cfg=None, estrai_m=estrai_mail, estrai_t=estrai_team
             primo_t = (dt.datetime.now() - dt.timedelta(days=cfg["teams"].get("giorni_primo_giro", 2)))
             da_teams = db.leggi_stato(con, "ultimo_teams", primo_t.strftime("%Y-%m-%dT%H:%M:%S"))
 
-        elementi, nuovo_stato = [], {}
+        elementi, nuovo_stato, chiamate = [], {}, []
         if cfg["mail"].get("attivo", True):
             m = estrai_m(cartella, da_mail, tmp, cfg["mail"].get("immagini_min_kb", 20))
             elementi += m
@@ -121,12 +122,19 @@ def giro(cartella=CARTELLA, cfg=None, estrai_m=estrai_mail, estrai_t=estrai_team
                 logging.warning("posta inviata non letta: %s", str(e)[:400])
         if cfg["teams"].get("attivo", True):
             try:
-                fino, t = estrai_t(cartella, da_teams, tmp, cfg["teams"])
+                fino, t, *resto = estrai_t(cartella, da_teams, tmp, cfg["teams"])
+                chiamate = resto[0] if resto else []
                 elementi += t
                 nuovo_stato["ultimo_teams"] = fino
             except Exception as e:                      # Teams giu' non ferma le mail
                 logging.warning("Teams non letto: %s", str(e)[:400])
 
+        try:
+            with db.apri(dbpath) as con:
+                timesheet.salva_chiamate(con, chiamate)
+                timesheet.sincronizza(con, cartella)
+        except Exception:                               # il timesheet non ferma mail e Teams
+            logging.exception("timesheet non aggiornato")
         with db.apri(dbpath) as con:
             gia = db.visti(con, [e["rif"] for e in elementi])
         nuovi = [e for e in elementi if e["rif"] not in gia and not escludi(e)]
@@ -230,11 +238,11 @@ def main(cartella=CARTELLA, esegui_giro=giro, attesa=2):
             logging.exception("copia di riserva fallita")
         try:
             with db.apri(db.percorso(cartella)) as con:
-                a = db.archivia(con, giorni=cfg.get("giorni_archivio", 60), cartella=cartella)
+                a = db.elimina_vecchi(con, giorni=cfg.get("giorni_archivio", 60), cartella=cartella)
             if a:
-                logging.info("archiviati %d contesti completati da oltre %d giorni", a, cfg.get("giorni_archivio", 60))
+                logging.info("eliminati %d contesti completati da oltre %d giorni", a, cfg.get("giorni_archivio", 60))
         except Exception:
-            logging.exception("archiviazione fallita")
+            logging.exception("eliminazione dei contesti vecchi fallita")
         return _giro_registrato(cartella, cfg, esegui_giro)
 
 

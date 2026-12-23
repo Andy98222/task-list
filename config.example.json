@@ -12,6 +12,14 @@
     "_nota": "clienti_extra: clienti senza cartella sotto la radice (es. attività interne)."
   },
   "clienti_radice": "..",
+  "timesheet": {
+    "_nota": "Facoltativo: ore della pagina Timesheet. buffer = eventi di Claude Code (JSONL con ts, evento, sessione, cwd scritto da un hook); excel = file con i tab Accorpato, WBS e Log da importare; dal = primo giorno calcolato (senza: il primo del mese corrente); interni = nomi di cartelle o clienti che sono lavoro interno; pernr = matricola CAT2.",
+    "excel": "",
+    "buffer": "~/.claude/timesheet-buffer.jsonl",
+    "ore_giorno": 8,
+    "interni": ["Interno"],
+    "pernr": ""
+  },
   "cartella_dati": "%LOCALAPPDATA%\\task-mail",
   "agente_default": "claude",
   "terminale": [

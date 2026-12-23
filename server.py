@@ -15,6 +15,7 @@ import db
 import dispatcher
 import ia
 import processi
+import timesheet
 
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
 PORTA = 8765
@@ -28,13 +29,13 @@ def _versione():
 VERSIONE = _versione()       # letta all'avvio: e' quella del codice in esecuzione
 
 
-def pagina(cartella):
-    """index.html con il tema predefinito dell'utente (config.json > utente.tema: scuro, chiaro, sistema)."""
+def pagina(cartella, nome="index.html"):
+    """La pagina con il tema predefinito dell'utente (config.json > utente.tema: scuro, chiaro, sistema)."""
     try:
         tema = ia.utente_di(cartella).get("tema")
     except ValueError:       # config.json non leggibile: la pagina si apre lo stesso
         tema = None
-    with open(os.path.join(cartella, "index.html"), "rb") as f:
+    with open(os.path.join(cartella, nome), "rb") as f:
         return f.read().replace(b"{tema}", (tema if tema in ("scuro", "chiaro", "sistema") else "sistema").encode())
 
 
@@ -74,6 +75,12 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
             try:
                 if not parti or parti == ["index.html"]:
                     return self._invia(200, pagina(cartella), "text/html; charset=utf-8")
+                if parti == ["timesheet"]:
+                    return self._invia(200, pagina(cartella, "timesheet.html"), "text/html; charset=utf-8")
+                if parti == ["api", "timesheet"]:
+                    m = urllib.parse.parse_qs(u.query).get("mese", [dt.date.today().strftime("%Y-%m")])[0]
+                    with db.apri(dbpath) as con:
+                        return self._json(200, timesheet.mese(con, m, cartella))
                 if parti == ["api", "quarantena"]:
                     with db.apri(dbpath) as con:
                         return self._json(200, db.quarantena(con))
@@ -113,6 +120,8 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
                     return self._json(200, stato_giro())
                 except Exception as e:
                     return self._json(500, {"errore": str(e)})
+            if urllib.parse.urlparse(self.path).path.startswith("/api/timesheet/"):
+                return self._timesheet(urllib.parse.urlparse(self.path).path.rsplit("/", 1)[1])
             if urllib.parse.urlparse(self.path).path == "/api/lavora":
                 try:
                     n = int(self.headers.get("Content-Length", 0))
@@ -147,6 +156,31 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
                 self._json(200, dict(r, agente=processi.stati(cartella).get(cod, "")))
             except KeyError:
                 self._json(400, {"errore": "codice mancante"})
+            except Exception as e:
+                self._json(500, {"errore": str(e)})
+
+        def _timesheet(self, cosa):
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(n) or b"{}")
+                with db.apri(dbpath) as con:
+                    if cosa == "righe":
+                        ris = timesheet.salva_riga(con, body)
+                    elif cosa == "commesse" and body.get("elimina"):
+                        timesheet.elimina_commessa(con, body["id"])
+                        ris = {}
+                    elif cosa == "commesse":
+                        ris = timesheet.salva_commessa(con, body)
+                    elif cosa == "chiamate":
+                        timesheet.assegna_chiamata(con, str(body["rif"]), str(body.get("cliente") or ""))
+                        ris = {"aggiornate": timesheet.sincronizza(con, cartella)}
+                    elif cosa == "sincronizza":
+                        ris = {"aggiornate": timesheet.sincronizza(con, cartella)}
+                    else:
+                        return self._json(404, {"errore": "non trovato"})
+                self._json(200, ris)
+            except (ValueError, KeyError) as e:
+                self._json(400, {"errore": str(e)})
             except Exception as e:
                 self._json(500, {"errore": str(e)})
 

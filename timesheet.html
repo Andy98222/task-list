@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="it" data-base="{tema}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timesheet</title>
+<style>
+  :root { color-scheme: light;
+    --fondo:#f4f5f8; --sup:#ffffff; --sup2:#eef0f5; --passa:#f8f9fc; --bordo:#e1e4eb; --testo:#29313d; --tenue:#626d7c;
+    --acc:#4263c7; --acc-f:#e8edfb; --ok:#2b7a4b; --ok-f:#e0f3e7; --err:#b3383b; --err-f:#fbe6e6; --err-b:#efc3c3;
+    --avv:#8a5a0b; --avv-f:#fcf1d9; --avv-b:#ecd5a0; --viola:#6a47b8; --viola-f:#efe9fb; --cielo:#1f6c94; --cielo-f:#e2f1f9;
+    --ombra:0 1px 2px rgba(30,40,60,.05), 0 6px 20px rgba(30,40,60,.05); }
+  :root[data-tema="scuro"] { color-scheme: dark;
+    --fondo:#171a21; --sup:#1f232c; --sup2:#292e39; --passa:#242933; --bordo:#343a47; --testo:#dfe3ea; --tenue:#9ba5b5;
+    --acc:#9db8f5; --acc-f:#2b3650; --ok:#8fd0a6; --ok-f:#243b2f; --err:#f0a3a3; --err-f:#452b2f; --err-b:#694046;
+    --avv:#e8c27a; --avv-f:#40351f; --avv-b:#62512e; --viola:#c5b0f2; --viola-f:#372f4e; --cielo:#93cbe8; --cielo-f:#22394a;
+    --ombra:0 1px 2px rgba(0,0,0,.2), 0 8px 24px rgba(0,0,0,.18); }
+  * { box-sizing: border-box; }
+  body { font: 14px/1.5 "Segoe UI", system-ui, sans-serif; color: var(--testo); margin: 0; background: var(--fondo); }
+  header { padding: 18px 28px 4px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 14px 0 0; }
+  a { color: var(--acc); }
+  input, select, textarea, button { font: inherit; color: inherit; }
+  input, select, textarea { padding: 6px 9px; border: 1px solid var(--bordo); border-radius: 9px; background: var(--sup); }
+  option { background: var(--sup); color: var(--testo); }
+  :focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+  h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+  main { padding: 14px 28px 40px; display: grid; gap: 18px; }
+  .btn { font-size: 14px; padding: 7px 14px; border: 1px solid var(--bordo); border-radius: 10px; background: var(--sup); cursor: pointer; color: inherit; text-decoration: none; }
+  .btn:hover { border-color: var(--acc); color: var(--acc); background: var(--acc-f); }
+  .btn:disabled { opacity: .6; cursor: default; }
+  #mese { font-size: 16px; font-weight: 600; min-width: 150px; text-align: center; }
+  #msg { color: var(--tenue); } #msg.err { color: var(--err); }
+  .destra { margin-left: auto; }
+  .card { background: var(--sup); border: 1px solid var(--bordo); border-radius: 14px; box-shadow: var(--ombra); padding: 14px 16px; min-width: 0; }
+  .scorri { overflow-x: auto; }
+  table { border-collapse: separate; border-spacing: 0; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { border-bottom: 1px solid var(--bordo); padding: 6px 4px; text-align: center; white-space: nowrap; }
+  th { color: var(--tenue); font-size: 12px; font-weight: 600; }
+  .fisso { position: sticky; left: 0; background: var(--sup); text-align: left; min-width: 190px; z-index: 1; padding-right: 10px; }
+  .fisso .num { font: 12px Consolas, monospace; color: var(--tenue); } .fisso .manca { color: var(--avv); font-size: 12px; }
+  .we { background: var(--sup2); }
+  #griglia input { width: 38px; padding: 5px 2px; text-align: center; border-color: transparent; background: transparent; border-radius: 7px; }
+  #griglia input:hover { border-color: var(--bordo); } #griglia input.sel { border-color: var(--acc); background: var(--acc-f); }
+  #griglia input.vuota { background: var(--avv-f); } #griglia input.conf { color: var(--ok); font-weight: 600; } #griglia input.man { text-decoration: underline dotted; }
+  tr.tot td { font-weight: 600; } td.oltre { color: var(--err); } td.sotto { color: var(--avv); }
+  .manca { color: var(--avv); font-size: 12px; }
+  .legenda { color: var(--tenue); font-size: 12px; margin-top: 10px; }
+  .campi { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  label { display: grid; gap: 3px; font-size: 12px; color: var(--tenue); } label > * { font-size: 14px; color: var(--testo); min-width: 0; }
+  label.largo { grid-column: 1 / -1; } textarea { min-height: 70px; resize: vertical; }
+  .tab td { text-align: left; } .tab th { text-align: left; } .tab input:not([type=checkbox]), .tab select { width: 100%; min-width: 70px; }
+  .tab td.t { white-space: normal; min-width: 200px; }
+  #det ul { margin: 6px 0 0 18px; padding: 0; } .nota { color: var(--tenue); font-size: 13px; }
+</style>
+<script>
+// tema: predefinito da config.json (utente.tema), scelta della pagina in localStorage; qui per non lampeggiare
+const TEMI = ["scuro", "chiaro", "sistema"], buio = matchMedia("(prefers-color-scheme: dark)"), radice = document.documentElement;
+const temaBase = TEMI.includes(radice.dataset.base) ? radice.dataset.base : "scuro";
+function temaScelto() { try { const t = localStorage.getItem("tema"); if (TEMI.includes(t)) return t; } catch (e) {} return temaBase; }
+function applicaTema() { const t = temaScelto(); radice.dataset.tema = t === "sistema" ? (buio.matches ? "scuro" : "chiaro") : t; }
+buio.addEventListener("change", applicaTema); applicaTema();
+</script>
+</head>
+<body>
+<header>
+  <h1>Timesheet</h1>
+  <button class="btn" id="prima" aria-label="Mese precedente">‹</button><span id="mese"></span><button class="btn" id="dopo" aria-label="Mese successivo">›</button>
+  <span id="msg" role="status"></span>
+  <button class="btn destra" id="sinc" title="Rilegge lavoro con Claude, chiamate Teams e task. Non cambia ciò che hai modificato o confermato">Ricalcola ore</button>
+  <a class="btn" href="/">Task list</a>
+</header>
+<main>
+  <section class="card"><div class="scorri"><table id="griglia"></table></div>
+    <form id="nuova" style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+      <select id="n-com" aria-label="Commessa della nuova riga"></select><button class="btn">Aggiungi riga</button></form>
+    <div class="legenda">Sfondo giallo: attività trovata nei task ma nessuna ora. Puntinato: ore modificate a mano. Verde: confermate. Totale giallo: sotto le ore del giorno; rosso: sopra.</div>
+  </section>
+  <section class="card" id="det" hidden></section>
+  <section class="card"><h2>Commesse per cliente</h2><div class="scorri"><table class="tab" id="com"></table></div>
+    <div class="nota" style="margin-top:8px">La predefinita viene usata per le ore nuove e per le righe ancora senza commessa. Cambiando il numero si aggiornano le righe in bozza, non quelle confermate.</div></section>
+  <section class="card"><h2 id="ch-t">Chiamate Teams</h2><div class="scorri"><table class="tab" id="ch"></table></div>
+    <div class="nota" style="margin-top:8px">Di una riunione Teams fornisce la durata totale, non la tua presenza: se sei uscito prima correggi le ore. Quelle oltre 4 ore contano solo dopo che ne scegli il cliente.</div></section>
+</main>
+<datalist id="clienti"></datalist>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const pad = n => String(n).padStart(2, "0"), ore = n => n ? String(Math.round(n * 100) / 100).replace(".", ",") : "";
+const oggi = new Date();
+let m = new URLSearchParams(location.search).get("mese") || `${oggi.getFullYear()}-${pad(oggi.getMonth() + 1)}`;
+if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) m = `${oggi.getFullYear()}-${pad(oggi.getMonth() + 1)}`;
+let d = null, sel = null, extra = [];                 // sel = [giorno, cliente, posid]; extra = righe aggiunte ancora vuote
+const chiave = (c, p) => JSON.stringify([c, p]);
+
+function avviso(t, err) { $("msg").textContent = t; $("msg").className = err ? "err" : ""; }
+async function api(cosa, corpo) {
+  const r = await fetch("/api/timesheet" + cosa, corpo ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(corpo)} : {cache: "no-store"});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.errore === "non trovato" ? "app aggiornata, rilancia task.bat" : j.errore);
+  return j;
+}
+async function carica() { const chiesto = m, x = await api("?mese=" + m); if (chiesto === m) { d = x; disegna(); } }
+async function salva(cosa, corpo, ok = "Salvato") {
+  try { const r = await api(cosa, corpo); await carica(); avviso(ok); return r; }
+  catch (e) { await carica().catch(() => {}); avviso("Non salvato: " + e.message, true); }
+}
+const riga = (g, c, p) => d.righe.find(r => r.workdate === g && r.cliente === c && r.posid === p);
+
+function disegna() {
+  const [a, mm] = m.split("-").map(Number), n = new Date(a, mm, 0).getDate();
+  $("mese").textContent = new Date(a, mm - 1, 1).toLocaleDateString("it-IT", {month: "long", year: "numeric"});
+  const gg = [...Array(n)].map((_, i) => { const x = new Date(a, mm - 1, i + 1); return {iso: `${m}-${pad(i + 1)}`, n: i + 1, w: x.getDay(), l: "DLMMGVS"[x.getDay()], fut: x > oggi}; });
+  const we = g => g.w % 6 === 0 ? "we" : "";
+  const chiavi = [...new Set([...d.righe.map(r => chiave(r.cliente, r.posid)), ...extra])].sort((x, y) => x.localeCompare(y));
+  const tot = {};
+  let mese = 0;
+  const corpo = chiavi.map(k => {
+    const [c, p] = JSON.parse(k), com = d.commesse.find(x => x.cliente === c && x.posid === p) || {};
+    let t = 0;
+    const celle = gg.map(g => {
+      const r = riga(g.iso, c, p), h = r ? r.catshours : 0;
+      t += h; tot[g.iso] = (tot[g.iso] || 0) + h;
+      const cl = [r && !h && !r.manuale ? "vuota" : "", r && r.stato === "Confermato" ? "conf" : "", r && r.manuale ? "man" : "", sel && sel[0] === g.iso && sel[1] === c && sel[2] === p ? "sel" : ""].join(" ");
+      return `<td class="${we(g)}"><input inputmode="decimal" class="${cl}" value="${ore(h)}" title="${esc(r ? r.longtext : "")}" aria-label="${esc(c)} ${esc(p)} ${g.n}" data-g="${g.iso}" data-c="${esc(c)}" data-p="${esc(p)}"></td>`;
+    }).join("");
+    mese += t;
+    return `<tr><td class="fisso"><b>${esc(c)}</b> ${com.definizione && com.definizione !== c ? `<span class="nota">${esc(com.definizione)}</span>` : ""}<br>${p ? `<span class="num">${esc(p)}</span>` : '<span class="manca">senza commessa</span>'}</td>${celle}<td><b>${ore(t)}</b></td></tr>`;
+  }).join("");
+  $("griglia").innerHTML = `<thead><tr><th class="fisso">Cliente e commessa</th>${gg.map(g => `<th class="${we(g)}">${g.l}<br>${g.n}</th>`).join("")}<th>Tot.</th></tr></thead>
+    <tbody>${corpo || `<tr><td class="fisso">Nessuna ora in questo mese</td></tr>`}<tr class="tot"><td class="fisso">Totale</td>${gg.map(g => { const h = tot[g.iso] || 0;
+      return `<td class="${we(g)} ${h > d.ore_giorno ? "oltre" : g.w % 6 && !g.fut && h < d.ore_giorno ? "sotto" : ""}">${ore(h) || (g.w % 6 && !g.fut ? "0" : "")}</td>`; }).join("")}<td>${ore(mese)}</td></tr></tbody>`;
+  $("clienti").innerHTML = d.clienti.map(c => `<option value="${esc(c)}">`).join("");
+  const senza = d.clienti.filter(c => !d.commesse.some(x => x.cliente === c));
+  $("n-com").innerHTML = d.commesse.map(c => `<option value="${esc(chiave(c.cliente, c.posid))}">${esc(c.cliente)} · ${esc(c.posid)} ${esc(c.definizione)}</option>`).join("") +
+    senza.map(c => `<option value="${esc(chiave(c, ""))}">${esc(c)} · senza commessa</option>`).join("");
+  dettaglio(); disegnaCommesse(); disegnaChiamate();
+}
+
+function dettaglio() {
+  const r = sel && riga(...sel); $("det").hidden = !r; if (!r) return;
+  const campo = (k, t) => `<label>${t}<input data-k="${k}" value="${esc(r[k])}"></label>`;
+  const cc = d.commesse.filter(c => c.cliente === r.cliente).map(c => c.posid); if (!cc.includes(r.posid)) cc.unshift(r.posid);
+  const chi = d.chiamate.filter(c => c.cliente === r.cliente && c.inizio.startsWith(r.workdate));
+  $("det").innerHTML = `<h2>${esc(r.cliente)} · ${esc(r.workdate.split("-").reverse().join("/"))}</h2><div class="campi">
+    <label>Ore<input data-k="catshours" inputmode="decimal" value="${ore(r.catshours) || 0}"></label>
+    <label>Commessa (WBS)<select data-k="posid">${cc.map(p => `<option value="${esc(p)}" ${p === r.posid ? "selected" : ""}>${esc(p) || "senza commessa"}</option>`).join("")}</select></label>
+    <label>Stato<select data-k="stato">${["Bozza", "Confermato"].map(s => `<option ${s === r.stato ? "selected" : ""}>${s}</option>`).join("")}</select></label>
+    ${campo("skostl", "CdC mittente")}${campo("lstar", "TdA")}${campo("awart", "Tipo att.")}${campo("raufnr", "Ordine")}${campo("tipo_ticket", "Tipo ticket")}${campo("nr_ticket", "Nr. ticket")}${campo("pernr", "Matricola")}
+    <label class="largo">Descrizione attività<input data-k="ltxa1" value="${esc(r.ltxa1)}"></label>
+    <label class="largo">Descrizione del giorno<textarea data-k="longtext">${esc(r.longtext)}</textarea></label></div>
+    <div class="nota" style="margin-top:8px">Ore calcolate: ${ore(r.ore_calcolate) || 0}${r.manuale ? " · ore fissate a mano, il ricalcolo non le cambia" : ""}</div>
+    ${r.task || chi.length ? `<ul class="nota">${r.task.split(" ").filter(Boolean).map(t => `<li>${esc(t)} ${esc(d.titoli[t] || "")}</li>`).join("")}${chi.map(c => `<li>${esc(c.inizio.slice(11))}-${esc(c.fine.slice(11))} ${esc(c.titolo)}</li>`).join("")}</ul>` : ""}`;
+}
+
+function disegnaCommesse() {
+  const r = c => `<tr data-id="${c.id || ""}"><td>${c.id ? `<b>${esc(c.cliente)}</b>` : `<input data-k="cliente" list="clienti" placeholder="cliente">`}</td>
+    ${["posid", "definizione", "skostl", "lstar", "awart", "raufnr", "ltxa1"].map(k => `<td><input data-k="${k}" aria-label="${k}" value="${esc(c[k])}" ${k === "posid" ? 'placeholder="0000000.00"' : ""}></td>`).join("")}
+    <td><input type="checkbox" data-k="predefinita" aria-label="Predefinita" ${c.predefinita || !c.id ? "checked" : ""}></td>
+    <td><button class="btn" data-a="${c.id ? "elimina" : "crea"}">${c.id ? "Elimina" : "Aggiungi"}</button></td></tr>`;
+  $("com").innerHTML = `<thead><tr><th>Cliente</th><th>Commessa (WBS)</th><th>Definizione</th><th>CdC mitt.</th><th>TdA</th><th>Tipo att.</th><th>Ordine</th><th>Descrizione attività</th><th>Predef.</th><th></th></tr></thead><tbody>${d.commesse.map(r).join("")}${r({})}</tbody>`;
+}
+
+function disegnaChiamate() {
+  const da = d.chiamate.filter(c => !c.cliente || c.da_verificare).length;
+  $("ch-t").textContent = `Chiamate Teams: ${d.chiamate.length}` + (da ? `, ${da} da assegnare o verificare` : "");
+  const min = c => Math.round((new Date(c.fine.replace(" ", "T")) - new Date(c.inizio.replace(" ", "T"))) / 60000);
+  $("ch").innerHTML = d.chiamate.length ? `<thead><tr><th>Quando</th><th>Minuti</th><th>Riunione o persona</th><th>Cliente</th></tr></thead><tbody>${[...d.chiamate].sort((a, b) => (!!a.cliente && !a.da_verificare) - (!!b.cliente && !b.da_verificare) || a.inizio.localeCompare(b.inizio)).map(c => `<tr>
+    <td>${esc(c.inizio.slice(8, 10))}/${esc(c.inizio.slice(5, 7))} ${esc(c.inizio.slice(11))}</td><td>${min(c)}${c.da_verificare ? ' <span class="manca">da verificare</span>' : ""}</td><td class="t" title="${esc(c.partecipanti)}">${esc(c.titolo)}</td>
+    <td><select data-rif="${esc(c.rif)}" aria-label="Cliente della chiamata"><option value="">da assegnare</option>${d.clienti.map(k => `<option ${k === c.cliente ? "selected" : ""}>${esc(k)}</option>`).join("")}</select></td></tr>`).join("")}</tbody>` : '<tr><td>Nessuna chiamata in questo mese</td></tr>';
+}
+
+$("griglia").addEventListener("focusin", e => {
+  const i = e.target; if (!i.dataset.g) return;
+  sel = [i.dataset.g, i.dataset.c, i.dataset.p];
+  document.querySelectorAll("#griglia input.sel").forEach(x => x.classList.remove("sel")); i.classList.add("sel"); i.select(); dettaglio();
+});
+$("griglia").addEventListener("change", async e => {
+  const i = e.target, {g, c, p} = i.dataset, r = riga(g, c, p);
+  await salva("/righe", r ? {id: r.id, catshours: i.value} : {workdate: g, cliente: c, posid: p, catshours: i.value});
+});
+$("griglia").addEventListener("keydown", e => { if (e.key === "Enter") e.target.blur(); });
+$("det").addEventListener("change", async e => {
+  const k = e.target.dataset.k, r = riga(...sel);
+  const s = await salva("/righe", {id: r.id, [k]: e.target.value});
+  if (s && k === "posid") { sel = [s.workdate, s.cliente, s.posid]; disegna(); }
+});
+$("nuova").addEventListener("submit", e => { e.preventDefault(); if ($("n-com").value) { extra.push($("n-com").value); disegna(); avviso("Riga aggiunta: scrivi le ore nei giorni"); } });
+$("com").addEventListener("change", e => {
+  const id = Number(e.target.closest("tr").dataset.id), k = e.target.dataset.k; if (!id) return;
+  salva("/commesse", {id, [k]: k === "predefinita" ? e.target.checked : e.target.value});
+});
+$("com").addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const tr = b.closest("tr");
+  if (b.dataset.a === "elimina") { if (confirm("Elimino questa commessa?")) salva("/commesse", {id: Number(tr.dataset.id), elimina: true}, "Commessa eliminata"); return; }
+  const c = {}; tr.querySelectorAll("[data-k]").forEach(i => c[i.dataset.k] = i.type === "checkbox" ? i.checked : i.value);
+  salva("/commesse", c, "Commessa aggiunta");
+});
+$("ch").addEventListener("change", e => salva("/chiamate", {rif: e.target.dataset.rif, cliente: e.target.value}, "Chiamata assegnata, ore ricalcolate"));
+function vai(n) { const [a, mm] = m.split("-").map(Number), x = new Date(a, mm - 1 + n, 1); m = `${x.getFullYear()}-${pad(x.getMonth() + 1)}`; sel = null; extra = []; history.replaceState(null, "", "?mese=" + m); carica().catch(e => avviso(e.message, true)); }
+$("prima").onclick = () => vai(-1); $("dopo").onclick = () => vai(1);
+async function sincronizza() {
+  $("sinc").disabled = true; avviso("Ricalcolo le ore…");
+  await salva("/sincronizza", {}, "Ore aggiornate"); $("sinc").disabled = false;
+}
+$("sinc").onclick = sincronizza;
+carica().catch(e => avviso(e.message, true));
+</script>
+</body>
+</html>

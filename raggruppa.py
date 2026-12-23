@@ -12,6 +12,7 @@ import ia
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
 AZIONI = {"scarta", "esistente", "nuovo"}
 MESSAGGIO_MAX = 800         # di ogni messaggio di chat, quando si sceglie il contesto
+NOTE_RECENTI = 800          # delle note, quando si sceglie il contesto: li' c'e' il problema del momento
 NOTE_MAX = 8000             # delle note lunghe l'IA riceve la parte finale, la piu' recente
 
 
@@ -102,7 +103,8 @@ def assegna(elementi, candidati, cfg_ia=None, esegui=None, cartella=CARTELLA, te
     """-> [(azione, chiave, elemento)]: una chat che tocca piu' argomenti da' piu' elementi."""
     codici = {c["codice"] for c in candidati}
     vista_c = [{"codice": c["codice"], "cliente": c["cliente"], "titolo": c["titolo"], "stato": c["stato"],
-                "sintesi": (c["prompt"] or "")[:500]} for c in candidati]
+                "sintesi": (c["prompt"] or "")[:500], "note_recenti": (c["note"] or "")[-NOTE_RECENTI:]}
+               for c in candidati]
     prompt = (_leggi("prompt_assegna.md", cartella, cfg) + json.dumps(vista_c, ensure_ascii=False, indent=0)
               + "\n\nELEMENTI:\n" + json.dumps([_vista_da_assegnare(i, e, testo_max, precedenti or {})
                                                 for i, e in enumerate(elementi)],

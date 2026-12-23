@@ -8,7 +8,8 @@ Se risponde o aggiunge qualcosa a un contesto esistente è ESISTENTE; se rispond
 lista usa la sua stessa etichetta; altrimenti SCARTA.
 
 Ti passo:
-- CONTESTI: i contesti esistenti (codice, cliente, titolo, stato, sintesi del prompt);
+- CONTESTI: i contesti esistenti (codice, cliente, titolo, stato, sintesi del prompt, note_recenti = la fine delle
+  note di lavoro, cioè gli ultimi fatti e difetti trovati);
 - ELEMENTI: gli elementi nuovi (n, fonte, data, mittente, oggetto o nome della chat, testo troncato).
 
 Per ogni elemento decidi:
@@ -27,6 +28,9 @@ Per ogni elemento decidi:
 2. ESISTENTE: se riguarda lo stesso argomento di un contesto esistente (stesso cliente e stesso
    sviluppo/problema/CR/oggetto SAP), anche con oggetto diverso, anche se aggiunge solo dettagli,
    risposte, chiarimenti, dati o screenshot. Vale anche per i contesti completati: verranno riaperti.
+   Confronta il messaggio anche con "note_recenti": se il problema segnalato è già descritto lì, il contesto è quello,
+   anche se è completato e un altro è aperto. Guarda dove avviene il problema (fattura, consegna, ordine, report,
+   stampa): una parola in comune non basta se il documento o l'app è un altro.
    Nel dubbio fra due contesti scegli quello più specifico; non unire argomenti diversi solo perché
    hanno lo stesso cliente.
 3. NUOVO: se è una richiesta nuova. Dai un'etichetta "N1", "N2", ...; più elementi nuovi sullo stesso

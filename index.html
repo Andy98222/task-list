@@ -60,6 +60,9 @@
   button.pr { font-size: 12px; padding: 4px 12px; border: 1px solid var(--bordo); border-radius: 999px;
     background: var(--sup); cursor: pointer; white-space: nowrap; }
   button.pr:hover { border-color: var(--acc); color: var(--acc); background: var(--acc-f); }
+  a.pr { font-size: 14px; padding: 7px 16px; border: 1px solid var(--bordo); border-radius: 10px; background: var(--sup);
+    color: inherit; text-decoration: none; }
+  a.pr:hover { border-color: var(--acc); color: var(--acc); background: var(--acc-f); }
   #aggiorna { font-size: 14px; padding: 7px 16px; border-radius: 10px; }
   button.pr:disabled { opacity: .6; cursor: default; }
   details { margin-top: 5px; }
@@ -124,6 +127,7 @@ buio.addEventListener("change", applicaTema); applicaTema();
   <span id="err"></span>
   <span id="conta"></span>
   <span id="giro" class="num" role="status"></span>
+  <a id="ts" class="pr" href="/timesheet" title="Ore del mese per cliente e commessa, modificabili">Timesheet</a>
   <button id="aggiorna" class="pr" title="Legge adesso mail e Teams, come il giro automatico ogni 10 minuti">Aggiorna ora</button>
   <select id="tema" aria-label="Tema" title="Tema">
     <option value="scuro">Tema scuro</option>

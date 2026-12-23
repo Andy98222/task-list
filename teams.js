@@ -1,7 +1,8 @@
 // Lettura di Teams per la Task list (solo lettura). Edge headless, profilo dedicato, accesso SSO.
 //   node teams.js leggi --da <ISO locale> --out <file.json> --allegati <cartella> [--max 50] [--no-riunioni]
+//   node teams.js chiamate --da <ISO locale> --out <file.json> [--max 200]   solo chiamate e riunioni (primo carico)
 //   node teams.js login        Edge visibile sullo stesso profilo, solo se l'SSO chiede un'interazione
-// Uscita JSON: {fino: <ISO locale>, elementi: [{fonte:'teams', rif, data, data_iso, mittente, oggetto, testo, link, allegati}]}
+// Uscita JSON: {fino: <ISO locale>, chiamate: [{rif, inizio, fine, titolo, partecipanti, tipo}], elementi: [{fonte:'teams', rif, data, data_iso, mittente, oggetto, testo, link, allegati}]}
 // Si leggono i messaggi arrivati in (da, fino]; il giro dopo riparte da `fino`.
 // Un elemento = i messaggi nuovi di UNA conversazione (chat 1:1, di gruppo, di riunione) oppure, nei
 // canali, i soli messaggi che menzionano l'utente.
@@ -56,7 +57,42 @@ async function login() {
   process.exit(ok ? 0 : 1);
 }
 
-async function leggi() {
+const FINITA = (m) => m.messagetype === 'Event/Call' && /<ended\/>/.test(m.content || '');
+
+// Riunioni e chiamate di gruppo: l'evento di fine riporta per quanto tempo e' rimasto collegato ognuno
+function chiamataDaEvento(c, m, me) {
+  const parti = [...String(m.content).matchAll(/<part identity="([^"]*)">([\s\S]*?)<\/part>/g)];
+  const mia = parti.find((p) => p[1].endsWith(me));
+  const secondi = mia ? parseInt((mia[2].match(/<duration>(\d+)/) || [])[1] || '0', 10) : 0;
+  if (!secondi) return null;                                  // non c'ero
+  const fine = new Date(m.originalarrivaltime);
+  const nomi = parti.filter((p) => p !== mia).map((p) => testoDaHtml((p[2].match(/<displayName>([^<]*)/) || [])[1])).filter(Boolean);
+  return { rif: `evento:${c.id}:${m.id}`, inizio: locale(new Date(fine - secondi * 1000)), fine: locale(fine),
+    titolo: testoDaHtml((c.threadProperties || {}).topic) || nomi.slice(0, 3).join(', ') || 'Riunione', partecipanti: nomi.join(', '), tipo: 'riunione' };
+}
+
+// Registro chiamate di Teams: solo quelle a cui si e' risposto
+async function registroChiamate(get, base, da, me) {
+  const out = [];
+  let u = `${base}/users/ME/conversations/${encodeURIComponent('48:calllogs')}/messages?view=msnp24Equivalent&pageSize=200&startTime=${da.getTime()}`;
+  for (let i = 0; i < 5 && u; i++) {
+    const j = await get(u);
+    for (const m of j.messages || []) {
+      let l; try { l = JSON.parse(m.properties['call-log']); } catch { continue; }
+      if (l.callState !== 'accepted' || !l.connectTime || !l.endTime) continue;
+      const altro = [l.originatorParticipant, l.targetParticipant].find((p) => p && p.id && !p.id.endsWith(me));
+      const nomi = (l.participantList || []).filter((p) => p && p.id && !p.id.endsWith(me)).map((p) => p.displayName).filter(Boolean);
+      const chi = (altro && altro.displayName) || nomi.slice(0, 3).join(', ') || 'interlocutore non indicato';
+      out.push({ rif: `registro:${l.callId || m.id}`, inizio: locale(new Date(l.connectTime)), fine: locale(new Date(l.endTime)),
+        titolo: chi, partecipanti: nomi.join(', ') || chi, tipo: 'chiamata' });
+    }
+    const altra = (j._metadata || {}).backwardLink;
+    u = (j.messages || []).length && altra && altra.startsWith(base) ? altra : null;
+  }
+  return out;
+}
+
+async function leggi(soloChiamate = false) {
   const da = new Date(arg('--da'));
   if (isNaN(da)) throw new Error('--da mancante o non valida');
   const out = arg('--out');
@@ -99,9 +135,30 @@ async function leggi() {
   });
 
   const elementi = [];
-  for (const c of scelte) {
+  const chiamate = [];
+  try { chiamate.push(...await registroChiamate(get, base, da, me)); } catch (e) { console.error('registro chiamate non letto: ' + e.message); }
+  const riunioniDi = (c, mm) => mm.filter(FINITA).map((m) => chiamataDaEvento(c, m, me)).filter(Boolean);
+  if (soloChiamate) {
+    const lista = scelte.filter((c) => c.threadProperties.threadType !== 'space');
+    for (let i = 0; i < lista.length; i += 8) {
+      await Promise.all(lista.slice(i, i + 8).map(async (c) => {
+        try {
+          let u = `${base}/users/ME/conversations/${encodeURIComponent(c.id)}/messages?view=msnp24Equivalent&pageSize=200&startTime=${da.getTime()}`;
+          for (let k = 0; k < 5 && u; k++) {
+            const j = await get(u);
+            chiamate.push(...riunioniDi(c, j.messages || []));
+            const altra = (j._metadata || {}).backwardLink;
+            u = (j.messages || []).length && altra && altra.startsWith(base) ? altra : null;
+          }
+        } catch (e) { console.error('conversazione saltata: ' + ((c.threadProperties || {}).topic || 'senza titolo') + ' (' + e.message.slice(0, 9) + ')'); }
+      }));
+    }
+  }
+  for (const c of soloChiamate ? [] : scelte) {
     const tp = c.threadProperties.threadType;
-    const ms = ((await get(`${base}/users/ME/conversations/${encodeURIComponent(c.id)}/messages?view=msnp24Equivalent&pageSize=50&startTime=${da.getTime()}`)).messages || [])
+    const tutti = (await get(`${base}/users/ME/conversations/${encodeURIComponent(c.id)}/messages?view=msnp24Equivalent&pageSize=50&startTime=${da.getTime()}`)).messages || [];
+    if (tp !== 'space') chiamate.push(...riunioniDi(c, tutti));
+    const ms = tutti
       .filter((m) => /^(RichText\/Html|Text|RichText)$/.test(m.messagetype) && new Date(m.originalarrivaltime) > da && new Date(m.originalarrivaltime) <= fino && !(m.properties || {}).deletetime)
       .sort((a, b) => new Date(a.originalarrivaltime) - new Date(b.originalarrivaltime));
     let tenuti = ms;
@@ -146,10 +203,11 @@ async function leggi() {
     });
   }
   await ctx.close();
-  fs.writeFileSync(out, JSON.stringify({ fino: isoLocale(fino), elementi }, null, 1), 'utf8');
+  fs.writeFileSync(out, JSON.stringify({ fino: isoLocale(fino), chiamate, elementi }, null, 1), 'utf8');
+  if (soloChiamate) return console.log(`${chiamate.length} chiamate e riunioni (${scelte.length} conversazioni lette)`);
   console.log(`${elementi.length} conversazioni con messaggi nuovi su ${scelte.length} attive (${conv.length} lette)`);
 }
 
 const cmd = process.argv[2];
-(cmd === 'login' ? login() : cmd === 'leggi' ? leggi() : Promise.reject(new Error('uso: node teams.js leggi|login')))
+(cmd === 'login' ? login() : cmd === 'leggi' ? leggi() : cmd === 'chiamate' ? leggi(true) : Promise.reject(new Error('uso: node teams.js leggi|chiamate|login')))
   .catch((e) => { console.error('ERRORE ' + e.message); process.exit(1); });

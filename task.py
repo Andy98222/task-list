@@ -21,7 +21,8 @@
                                 il dispatcher: l'IA trova o crea il contesto giusto, poi apre l'agente
   python task.py clienti [--riscopri]                                    memoria degli accessi (accessi.json)
   python task.py quarantena [--rilascia <id> | --elimina <id>]       mail sospette (link disattivati)
-  python task.py archivia [--giorni 60]
+  python task.py pulisci [--giorni 60]          ELIMINA i contesti completati da oltre N giorni, senza copia
+  python task.py timesheet [--recupera AAAA-MM-GG AAAA-MM-GG]     aggiorna le ore; --recupera: dalle trascrizioni di Claude Code
   python task.py esporta [--out contesti.csv]
 
 <rif> = codice di 6 caratteri, oppure parole che individuano un solo contesto.
@@ -40,6 +41,7 @@ import dispatcher
 import ia
 import processi
 import raggruppa
+import timesheet
 
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
 
@@ -171,7 +173,9 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
     g = p.add_mutually_exclusive_group()
     g.add_argument("--rilascia", type=int, metavar="ID", help="non era sospetta: passa al giro normale (IA)")
     g.add_argument("--elimina", type=int, metavar="ID")
-    p = sub.add_parser("archivia")
+    p = sub.add_parser("timesheet")
+    p.add_argument("--recupera", nargs=2, metavar=("DAL", "AL"))
+    p = sub.add_parser("pulisci")
     p.add_argument("--giorni", type=int, default=60)
     p = sub.add_parser("esporta")
     p.add_argument("--out", default=os.path.join(cartella, "contesti.csv"))
@@ -268,7 +272,7 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
                 cfg = ia.config(cartella)
                 el = next(e for e in db.elementi(con, c["codice"]) if e["id"] == eid)
                 _rigenera(con, c["codice"], [el], cfg, cartella)
-                if args.da and origine["codice"] != c["codice"]:
+                if origine["codice"] != c["codice"]:
                     _rigenera(con, origine["codice"], [dict(el, fonte="messaggi spostati", allegati=[], oggetto=(
                         "Spostati nel contesto %s (%s): qui non servono piu'" % (c["codice"], c["titolo"][:120])))],
                         cfg, cartella)
@@ -338,8 +342,12 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
                     for m in r["motivi"]:
                         print("      - %s" % m)
                 print("(%d in quarantena; task.py quarantena --rilascia <id> | --elimina <id>)" % len(q))
-        elif args.cmd == "archivia":
-            print("Archiviati %d contesti" % db.archivia(con, oggi, args.giorni, cartella))
+        elif args.cmd == "timesheet":
+            if args.recupera:
+                print("Recuperati %d eventi" % timesheet.recupera_eventi(con, *args.recupera, cartella=cartella))
+            print("Righe create o aggiornate: %d" % timesheet.sincronizza(con, cartella))
+        elif args.cmd == "pulisci":
+            print("Eliminati %d contesti" % db.elimina_vecchi(con, oggi, args.giorni, cartella))
         elif args.cmd == "esporta":
             righe = db.lista(con, "tutti")
             cols = ["codice", "cliente", "titolo", "stato", "data_completamento", "creato", "ultima",

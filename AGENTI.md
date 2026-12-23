@@ -31,7 +31,8 @@ Pagina: `task.bat` → http://127.0.0.1:8765
 | correggere un raggruppamento | `python task.py sposta <id elemento> <rif>` (chat con più argomenti: `--da HH:MM` sposta solo i messaggi da quell'ora) · `python task.py unisci <rif da> <rif in>` |
 | proposte di unione (non scrive) | `python task.py proponi-unioni` |
 | mail sospette | `python task.py quarantena` (`--rilascia <id>` se non era sospetta, `--elimina <id>`) |
-| archiviare a mano | `python task.py archivia --giorni 60` |
+| eliminare i contesti chiusi da tempo (senza copia) | `python task.py pulisci --giorni 60` |
+| timesheet: ricalcolare le ore | `python task.py timesheet` (`--recupera AAAA-MM-GG AAAA-MM-GG` ricostruisce i giorni persi dalle trascrizioni di Claude Code) |
 | esportare in CSV | `python task.py esporta` |
 
 `<rif>` è il codice di 6 caratteri oppure parole che individuano un solo contesto. Se il riferimento è
@@ -112,8 +113,17 @@ ambiguo il comando elenca i candidati: chiedi all'utente quale.
   Completando il contesto (pagina o `completa`) l'agente viene terminato con i suoi server MCP; tunnel e
   bridge del cliente restano accesi. Se `completa` lo lancia l'agente stesso, la chiusura arriva 20 secondi
   dopo la fine della risposta e si annulla con `riapri`. La conversazione resta: `lavora` la riprende.
-- **Pulizia**: a ogni giro i contesti completati da più di 60 giorni vanno in
-  `archivio\archivio_AAAAMM.zip` (dati e foto) e vengono cancellati.
+- **Pulizia**: a ogni giro i contesti completati da più di 60 giorni (`giorni_archivio`) vengono **eliminati**, con
+  messaggi, foto e istruzioni degli agenti e senza copia. Le ore del timesheet restano.
+- **Timesheet** (`timesheet.py`, pagina `/timesheet`): tabella `timesheet` con i campi di CAT2 (`workdate`, `skostl`,
+  `lstar`, `posid`, `raufnr`, `awart`, `catshours`, `ltxa1`, `longtext`, `pernr`, ticket) e tabella `ts_commesse`. Config:
+  `timesheet` in `config.json`.
+  - Le ore sono, per giorno e cliente, l'unione di lavoro con Claude Code e chiamate Teams: i periodi sovrapposti
+    contano una volta. I task danno la descrizione; un giorno con task ma senza ore ha una riga a 0.
+  - Le ore modificate a mano e le righe Confermate non vengono ricalcolate. Prima di `timesheet.dal` non si calcola nulla.
+  - Teams dà la durata della riunione, non la presenza; oltre 4 ore conta solo se l'utente sceglie il cliente.
+  - Il cliente di una chiamata si ricava dal titolo della riunione o dalla scelta già fatta per lo stesso titolo;
+    altrimenti resta da assegnare. Non inventare clienti né commesse.
 - **Tema della pagina**: predefinito in `config.json` → `utente.tema` (`scuro`, `chiaro`, `sistema`); il menu in alto a
   destra lo cambia solo per quel browser.
 - **IA intercambiabile** (`config.json`):

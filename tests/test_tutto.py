@@ -9,7 +9,6 @@ import tempfile
 import threading
 import unittest
 import urllib.request
-import zipfile
 
 QUI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, QUI)
@@ -303,7 +302,7 @@ class TestComandi(Base):
 
 
 class TestArchivio(Base):
-    def test_archivia_oltre_60_giorni_con_foto(self):
+    def test_elimina_oltre_60_giorni_con_foto_senza_copia(self):
         with db.apri(self.db) as con:
             c = db.nuovo_contesto(con, "s1", titolo="vecchio")["codice"]
             img = os.path.join(self.dir, "f.png")
@@ -313,12 +312,13 @@ class TestArchivio(Base):
             db.imposta_completato(con, c, True, "2026-09-01")
             n = db.nuovo_contesto(con, "s2", titolo="recente")["codice"]
             db.imposta_completato(con, n, True, "2026-12-01")
-            self.assertEqual(db.archivia(con, "2026-12-21", 60, self.dir), 1)
+            os.makedirs(os.path.join(self.dir, "sessioni", c))
+            self.assertEqual(db.elimina_vecchi(con, "2026-12-21", 60, self.dir), 1)
             self.assertIsNone(db.contesto(con, c))
             self.assertIsNotNone(db.contesto(con, n))
         self.assertFalse(os.path.exists(os.path.join(self.dir, "allegati", c)))
-        z = zipfile.ZipFile(os.path.join(self.dir, "archivio", "archivio_202612.zip"))
-        self.assertEqual(sorted(x.split("/")[1] for x in z.namelist()), ["1_f.png", "contesto.json"])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "sessioni", c)))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "archivio")))
 
 
 class TestServer(Base):
@@ -453,6 +453,31 @@ class TestChatDivise(Base):
         self.giro([], ia2, teams=[self.chat(2, "non capisco dove")])
         self.assertIn('"precedenti"', ia2.chiamate[0].split("ELEMENTI:\n")[1])
         self.assertIn("vorrei i totali", ia2.chiamate[0])
+
+    def test_l_ia_che_assegna_vede_le_note_recenti(self):
+        self.giro([mail(1, "prezzo")], IAFinta([("nuovo", "N1")]))
+        with db.apri(self.db) as con:
+            cod = db.lista(con)[0]["codice"]
+            db.aggiorna_contesto(con, cod, note="VECCHIA " + "x" * 5000 + " netto doppio con le partite")
+        ia2 = self.risposta((0, "esistente", cod))
+        self.giro([], ia2, teams=[self.chat(2, "il sistema raddoppia")])
+        contesti = ia2.chiamate[0].split("CONTESTI:\n")[-1].split("\n\nELEMENTI:")[0]
+        self.assertIn("netto doppio con le partite", contesti)
+        self.assertNotIn("VECCHIA", contesti)
+
+    def test_sposta_un_elemento_intero_ripulisce_il_contesto_di_partenza(self):
+        self.giro([mail(1, "report"), mail(2, "fattura")], IAFinta([("nuovo", "N1"), ("nuovo", "N2")]))
+        with db.apri(self.db) as con:
+            cod = {c["titolo"]: c["codice"] for c in db.lista(con)}
+            eid = str(db.elementi(con, cod["Titolo N1"])[0]["id"])
+        chiamate, vera = [], taskcli._rigenera
+        taskcli._rigenera = lambda con, c, els, cfg, cartella: chiamate.append((c, els[0]["fonte"]))
+        config, ia.config = ia.config, lambda cartella: CFG
+        try:
+            self.cli("sposta", eid, cod["Titolo N2"])
+        finally:
+            taskcli._rigenera, ia.config = vera, config
+        self.assertEqual(chiamate, [(cod["Titolo N2"], "mail"), (cod["Titolo N1"], "messaggi spostati")])
 
     def test_sposta_da_un_ora_in_poi(self):
         e = self.chat(1, "prezzo [immagine]", "report", "totali [immagine]", foto=[(0, self.foto("a.png")), (2, self.foto("b.png"))])

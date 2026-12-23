@@ -30,7 +30,9 @@ all'assistente a usarla.
   scrive l'esito nella Task list.
   Con Claude la sessione parte con **Remote Control**: se l'agente ti fa una domanda puoi rispondere anche da
   claude.ai/code o dall'app Claude sul telefono, dove compare con il codice e il titolo del contesto.
-- **Si pulisce.** I contesti chiusi da più di 60 giorni vanno in `archivio\archivio_AAAAMM.zip`, foto comprese.
+- **Si pulisce.** I contesti chiusi da più di 60 giorni vengono eliminati con le loro foto, senza copia.
+- **Timesheet.** La pagina `/timesheet` propone le ore del mese per cliente e commessa, con i campi di CAT2, da lavoro con
+  Claude Code, chiamate Teams e task. Si modifica nella pagina e le modifiche restano.
 - **Non dipende da un fornitore.** L'IA del giro automatico e gli agenti dei clienti si configurano in
   `config.json`: Claude Code, Codex, Gemini, Ollama o un endpoint compatibile OpenAI.
 
@@ -138,13 +140,14 @@ lettura, salvo tua richiesta esplicita.
 
 | File | Ruolo |
 |---|---|
-| `aggiorna.py` | giro automatico: mail + Teams → IA → contesti; archiviazione |
+| `aggiorna.py` | giro automatico: mail + Teams → IA → contesti; eliminazione dei vecchi |
 | `estrai_mail.ps1`, `estrai_inviate.ps1`, `teams.js` | lettura di Outlook (COM), posta inviata compresa, e Teams (Edge headless, API chat) |
 | `raggruppa.py`, `prompt_assegna.md`, `prompt_contesto.md` | assegnazione ai contesti e riscrittura del prompt |
 | `avanzamento.py`, `prompt_segnali.md`, `prompt_valuta.md` | percentuale e priorità dei contesti |
 | `sicurezza.py`, `prompt_sicurezza.md` | link disattivati e quarantena delle mail sospette |
 | `processi.py` | stato e chiusura degli agenti aperti |
 | `ia.py` | chiamata all'IA, indipendente dal fornitore |
+| `timesheet.py`, `timesheet.html` | ore e commesse in formato CAT2 |
 | `db.py` | archivio SQLite (contesti, elementi, allegati, sessioni) |
 | `dispatcher.py` | apertura degli agenti nelle cartelle dei clienti, memoria degli accessi |
 | `task.py` | riga di comando |

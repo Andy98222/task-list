@@ -8,7 +8,6 @@ import re
 import shutil
 import sqlite3
 import time
-import zipfile
 
 import avanzamento
 import ia
@@ -491,32 +490,18 @@ def _sposta_file(con, where, par, cod_dest, cartella):
 
 # ---------- pulizia ----------
 
-def archivia(con, oggi=None, giorni=60, cartella=CARTELLA):
-    """Contesti completati da piu' di `giorni` giorni: zip (dati + foto) in archivio/, poi cancellati."""
+def elimina_vecchi(con, oggi=None, giorni=60, cartella=CARTELLA):
+    """Contesti completati da piu' di `giorni` giorni: cancellati con messaggi, foto e istruzioni degli agenti, senza
+    copia (scelta dell'utente: occupavano disco). Le righe del timesheet restano."""
     oggi = oggi or dt.date.today().isoformat()
     limite = (dt.date.fromisoformat(oggi) - dt.timedelta(days=giorni)).isoformat()
-    vecchi = con.execute("SELECT * FROM contesti WHERE stato='completato' AND data_completamento<>'' "
+    vecchi = con.execute("SELECT id,codice FROM contesti WHERE stato='completato' AND data_completamento<>'' "
                          "AND data_completamento<?", (limite,)).fetchall()
-    if not vecchi:
-        return 0
-    arch = os.path.join(cartella, "archivio")
-    os.makedirs(arch, exist_ok=True)
-    zpath = os.path.join(arch, "archivio_%s.zip" % oggi[:7].replace("-", ""))
-    with zipfile.ZipFile(zpath, "a", zipfile.ZIP_DEFLATED) as z:
-        presenti = set(z.namelist())
-        for c in vecchi:
-            dati = dict(c)
-            dati["elementi"] = elementi(con, c["codice"])
-            nome = "%s/contesto.json" % c["codice"]
-            if nome in presenti:
-                nome = "%s/contesto_%s.json" % (c["codice"], dt.datetime.now().strftime("%H%M%S"))
-            z.writestr(nome, json.dumps(dati, ensure_ascii=False, indent=1))
-            for e in dati["elementi"]:
-                for a in e["allegati"]:
-                    p = os.path.join(cartella, a["file"])
-                    if os.path.exists(p) and "%s/%s" % (c["codice"], os.path.basename(p)) not in presenti:
-                        z.write(p, "%s/%s" % (c["codice"], os.path.basename(p)))
+    con_sessioni = con.execute("SELECT 1 FROM sqlite_master WHERE name='sessioni'").fetchone()
     for c in vecchi:
         con.execute("DELETE FROM contesti WHERE id=?", (c["id"],))
-        shutil.rmtree(os.path.join(cartella, "allegati", c["codice"]), ignore_errors=True)
+        if con_sessioni:
+            con.execute("DELETE FROM sessioni WHERE codice=?", (c["codice"],))
+        for d in ("allegati", "sessioni"):
+            shutil.rmtree(os.path.join(cartella, d, c["codice"]), ignore_errors=True)
     return len(vecchi)
