@@ -98,7 +98,7 @@ Test: `python -m unittest discover -s tests` (non toccano Outlook, Teams né l'I
 | registrare una fase / fissare la priorità | `avanza <rif> --fase test --motivo "..."`, `priorita <rif> alta` |
 | fissare una decisione (l'IA la legge e non la cambia) | `decidi <rif> "..."` |
 | chiudere / riaprire / annotare | `completa <rif> --note "..."`, `riapri <rif>`, `nota <rif> "..."` |
-| correggere i raggruppamenti | `sposta`, `unisci`, `proponi-unioni` |
+| correggere i raggruppamenti | `sposta` (`--da HH:MM`: solo i messaggi di una chat da quell'ora), `unisci`, `proponi-unioni` |
 
 Elenco completo dei comandi e regole per gli agenti: [AGENTI.md](AGENTI.md).
 

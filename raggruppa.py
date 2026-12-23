@@ -3,6 +3,7 @@ import datetime as dt
 import json
 import logging
 import os
+import shutil
 
 import avanzamento
 import db
@@ -10,6 +11,7 @@ import ia
 
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
 AZIONI = {"scarta", "esistente", "nuovo"}
+MESSAGGIO_MAX = 800         # di ogni messaggio di chat, quando si sceglie il contesto
 NOTE_MAX = 8000             # delle note lunghe l'IA riceve la parte finale, la piu' recente
 
 
@@ -51,13 +53,58 @@ def _vista_elemento(i, e, testo_max):
             "allegati": [os.path.basename(a["file"] if isinstance(a, dict) else a) for a in e.get("allegati") or []]}
 
 
-def assegna(elementi, candidati, cfg_ia=None, esegui=None, cartella=CARTELLA, testo_max=3000, cfg=None):
-    """-> {n: (azione, chiave)}"""
+def _vista_da_assegnare(i, e, testo_max, precedenti):
+    """Come _vista_elemento, ma una chat arriva a messaggi numerati e con cio' che si diceva prima."""
+    v = _vista_elemento(i, e, testo_max)
+    if len(e.get("messaggi") or []) > 1:
+        del v["testo"]
+        v["messaggi"] = [{"m": k, "testo": m["testo"][:MESSAGGIO_MAX]} for k, m in enumerate(e["messaggi"], 1)]
+    if precedenti.get(e["rif"]):
+        v["precedenti"] = precedenti[e["rif"]]
+    return v
+
+
+def dividi(e, righe):
+    """righe: [(azione, chiave, [numeri dei messaggi])]. -> [(azione, chiave, elemento con i soli suoi messaggi)].
+    Un messaggio dimenticato dall'IA segue quello prima; uno in piu' contesti ci va in copia."""
+    msgs = e["messaggi"]
+    dove = [[] for _ in msgs]
+    for az, ch, nn in righe:
+        for k in nn:
+            if (az, ch) not in dove[k - 1]:
+                dove[k - 1].append((az, ch))
+    dove = [[d for d in ds if d[0] != "scarta"] or ds for ds in dove]
+    ultimo = next(ds for ds in dove if ds)
+    for k, ds in enumerate(dove):
+        dove[k] = ultimo = ds or ultimo
+    destinazioni = list(dict.fromkeys(d for ds in dove for d in ds))
+    if len(destinazioni) == 1:
+        return [destinazioni[0] + (e,)]
+    out, usati = [], set()
+    for p, d in enumerate(destinazioni):
+        miei = [m for m, ds in zip(msgs, dove) if d in ds]
+        allegati = []
+        for a in (a for m in miei for a in m.get("allegati") or []):
+            if a in usati and os.path.exists(a):
+                copia = os.path.join(os.path.dirname(a) + "_%d" % (p + 1), os.path.basename(a))
+                os.makedirs(os.path.dirname(copia), exist_ok=True)
+                shutil.copy2(a, copia)
+                a = copia
+            usati.add(a)
+            allegati.append(a)
+        out.append(d + (dict(e, rif=e["rif"] + ("#%d" % (p + 1) if p else ""), data=miei[0].get("data") or e["data"],
+                             testo="\n".join(m["testo"] for m in miei), allegati=allegati, messaggi=miei),))
+    return out
+
+
+def assegna(elementi, candidati, cfg_ia=None, esegui=None, cartella=CARTELLA, testo_max=3000, cfg=None,
+            precedenti=None):
+    """-> [(azione, chiave, elemento)]: una chat che tocca piu' argomenti da' piu' elementi."""
     codici = {c["codice"] for c in candidati}
     vista_c = [{"codice": c["codice"], "cliente": c["cliente"], "titolo": c["titolo"], "stato": c["stato"],
                 "sintesi": (c["prompt"] or "")[:500]} for c in candidati]
     prompt = (_leggi("prompt_assegna.md", cartella, cfg) + json.dumps(vista_c, ensure_ascii=False, indent=0)
-              + "\n\nELEMENTI:\n" + json.dumps([_vista_elemento(i, e, testo_max)
+              + "\n\nELEMENTI:\n" + json.dumps([_vista_da_assegnare(i, e, testo_max, precedenti or {})
                                                 for i, e in enumerate(elementi)],
                                                ensure_ascii=False, indent=0))
 
@@ -71,18 +118,29 @@ def assegna(elementi, candidati, cfg_ia=None, esegui=None, cartella=CARTELLA, te
                 az, ch = "nuovo", "X" + (ch or str(n))     # codice inventato: nuovo contesto
             if az == "nuovo" and not ch:
                 ch = "X%d" % n
-            out[n] = (az, ch)
+            quanti = len(elementi[n].get("messaggi") or [])
+            if quanti < 2:
+                out[n] = [(az, ch, [])]
+                continue
+            nn = [int(m) for m in x.get("messaggi") or []]
+            if any(not 1 <= m <= quanti for m in nn) or (out.get(n) and not (nn and out[n][0][2])):
+                raise ValueError("elemento %d diviso senza indicare i messaggi giusti" % n)
+            out.setdefault(n, []).append((az, ch, nn))
         # una mail inviata dall'utente aggiorna un lavoro, da sola non ne apre uno
-        aperti = {ch for n, (az, ch) in out.items() if az == "nuovo" and elementi[n]["fonte"] != "mail-inviata"}
-        for n, (az, ch) in out.items():
-            if az == "nuovo" and elementi[n]["fonte"] == "mail-inviata" and ch not in aperti:
-                out[n] = ("scarta", "")
+        aperti = {ch for n, rr in out.items() for az, ch, _ in rr
+                  if az == "nuovo" and elementi[n]["fonte"] != "mail-inviata"}
+        for n, rr in out.items():
+            if elementi[n]["fonte"] == "mail-inviata" and rr[0][0] == "nuovo" and rr[0][1] not in aperti:
+                out[n] = [("scarta", "", [])]
         mancanti = set(range(len(elementi))) - set(out)
         if mancanti:
             raise ValueError("elementi senza decisione: %s" % sorted(mancanti))
         return out
 
-    return ia.chiedi(prompt, valida, cfg_ia, esegui)
+    parti = []
+    for n, rr in sorted(ia.chiedi(prompt, valida, cfg_ia, esegui).items()):
+        parti += [rr[0][:2] + (elementi[n],)] if len(rr) == 1 else dividi(elementi[n], rr)
+    return parti
 
 
 def _valori(c):
@@ -148,11 +206,12 @@ def elabora(con, elementi, cfg, esegui=None, cartella=CARTELLA):
         return {"scartati": 0, "nuovi": 0, "aggiornati": 0, "riaperti": 0}
     testo_max = cfg.get("testo_max", 3000)
     cand = db.candidati(con, cfg.get("giorni_contesti_chiusi", 30))
-    dec = assegna(elementi, cand, cfg["ia"], esegui, cartella, testo_max, cfg)
+    precedenti = {e["rif"]: db.precedenti(con, e["rif"]) for e in elementi if e["fonte"] == "teams"}
+    parti = assegna(elementi, cand, cfg["ia"], esegui, cartella, testo_max, cfg, precedenti)
     gruppi = {}
-    for n, (az, ch) in sorted(dec.items()):
+    for az, ch, e in parti:
         if az != "scarta":
-            gruppi.setdefault(ch, []).append(elementi[n])
+            gruppi.setdefault(ch, []).append(e)
     attuali = {c["codice"]: c for c in cand}
     testi = riscrivi(gruppi, attuali, cfg["ia"], esegui, cartella, testo_max, cfg) if gruppi else {}
 
@@ -179,10 +238,10 @@ def elabora(con, elementi, cfg, esegui=None, cartella=CARTELLA):
         for e in els:
             db.aggiungi_elemento(con, cod, e, cartella)
         logging.info("contesto %s: +%d elementi (%s)", cod, len(els), t["titolo"][:80])
-    for n, (az, _) in dec.items():
+    for az, _, e in parti:
         if az == "scarta":
             st["scartati"] += 1
-            for a in elementi[n].get("allegati") or []:
+            for a in e.get("allegati") or []:
                 try:
                     os.remove(a)
                 except OSError:

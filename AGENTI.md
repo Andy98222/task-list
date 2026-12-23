@@ -28,7 +28,7 @@ Pagina: `task.bat` → http://127.0.0.1:8765
 | **dispatcher**: richiesta libera, l'IA trova o crea il contesto | `python task.py invia "testo" [--lancia \| --fondo]` |
 | **aprire/riprendere l'agente del contesto** | `python task.py lavora <rif> [--richiesta "..."] [--fondo] [--cliente X] [--agente codex]` |
 | memoria degli accessi ai clienti | `python task.py clienti [--riscopri]` |
-| correggere un raggruppamento | `python task.py sposta <id elemento> <rif>` · `python task.py unisci <rif da> <rif in>` |
+| correggere un raggruppamento | `python task.py sposta <id elemento> <rif>` (chat con più argomenti: `--da HH:MM` sposta solo i messaggi da quell'ora) · `python task.py unisci <rif da> <rif in>` |
 | proposte di unione (non scrive) | `python task.py proponi-unioni` |
 | mail sospette | `python task.py quarantena` (`--rilascia <id>` se non era sospetta, `--elimina <id>`) |
 | archiviare a mano | `python task.py archivia --giorni 60` |

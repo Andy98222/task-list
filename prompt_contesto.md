@@ -10,6 +10,9 @@ Un elemento con fonte "mail-inviata" è una mail che {utente} ha già spedito: r
 quando, togli da "DA CHIEDERE" le domande già fatte e, se ora tocca al destinatario rispondere o agire, indicalo in
 "in_attesa_di". Quando la risposta arriva, "in_attesa_di" torna vuoto.
 
+Un elemento con fonte "messaggi spostati" contiene messaggi che erano stati attribuiti qui per errore e ora stanno in un
+altro contesto: togli dal prompt tutto ciò che viene solo da quei messaggi, comprese domande, scadenze e immagini.
+
 Per ogni contesto restituisci:
 - "chiave": la chiave che ti passo (codice o etichetta N1..), identica;
 - "cliente": uno dei clienti noti, scritto esattamente così: {clienti}. Se non si capisce "".

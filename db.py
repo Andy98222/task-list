@@ -411,6 +411,41 @@ def aggiungi_elemento(con, cod, el, cartella=CARTELLA):
     return eid
 
 
+def precedenti(con, rif, quanti=3, testo_max=500):
+    """Gli ultimi blocchi della stessa chat Teams, dal piu' recente (rif = teams:<chat>:<messaggio>[#parte])."""
+    chat = rif.rsplit(":", 1)[0] + ":"
+    return [{"contesto": r["codice"], "titolo": r["titolo"][:120], "testo": r["testo"][-testo_max:]} for r in con.execute(
+        "SELECT e.testo,c.codice,c.titolo FROM elementi e JOIN contesti c ON c.id=e.contesto_id "
+        "WHERE substr(e.rif,1,?)=? ORDER BY e.data DESC, e.id DESC LIMIT ?", (len(chat), chat, quanti))]
+
+
+def stacca_messaggi(con, eid, da):
+    """Divide una chat gia' archiviata: i messaggi dall'ora `da` (HH:MM o GG/MM HH:MM) in poi diventano un elemento
+    nuovo nello stesso contesto. Le immagini seguono i segnaposto [immagine] se i conti tornano. -> id nuovo."""
+    e = con.execute("SELECT * FROM elementi WHERE id=?", (eid,)).fetchone()
+    if not e:
+        raise KeyError(eid)
+    msgs = re.split(r"\n(?=\[\d\d/\d\d \d\d:\d\d\] )", e["testo"])
+    k = next((i for i, m in enumerate(msgs) if re.match(r"\[(\d\d/\d\d )?%s\] " % re.escape(da), m)
+              or m.startswith("[%s] " % da)), 0)
+    if not k:
+        raise ValueError("nessun messaggio delle %s dopo il primo nell'elemento %d" % (da, eid))
+    prima, dopo = "\n".join(msgs[:k]), "\n".join(msgs[k:])
+    n = con.execute("SELECT COUNT(*) FROM elementi WHERE rif LIKE ? ESCAPE '!'",
+                    (re.sub(r"([!%_])", r"!\1", e["rif"]) + "#%",)).fetchone()[0]
+    gg, mm, ora = re.match(r"\[(\d\d)/(\d\d) (\d\d:\d\d)\]", msgs[k]).groups()
+    nuovo = con.execute(
+        "INSERT INTO elementi(contesto_id,fonte,rif,data,mittente,oggetto,testo,link) VALUES(?,?,?,?,?,?,?,?)",
+        (e["contesto_id"], e["fonte"], "%s#%d" % (e["rif"], n + 2), "%s-%s-%s %s" % (e["data"][:4], mm, gg, ora),
+         e["mittente"], e["oggetto"], dopo, e["link"])).lastrowid
+    con.execute("UPDATE elementi SET testo=? WHERE id=?", (prima, eid))
+    foto = [r["id"] for r in con.execute("SELECT id FROM allegati WHERE elemento_id=? ORDER BY id", (eid,))]
+    if len(foto) == e["testo"].count("[immagine]"):
+        for a in foto[prima.count("[immagine]"):]:
+            con.execute("UPDATE allegati SET elemento_id=? WHERE id=?", (nuovo, a))
+    return nuovo
+
+
 def sposta_elemento(con, eid, cod_dest, cartella=CARTELLA):
     d = contesto(con, cod_dest)
     if not d:

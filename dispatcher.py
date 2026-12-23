@@ -215,14 +215,18 @@ def scrivi_istruzioni(con, cod, acc, richiesta, cartella=CARTELLA, sola_lettura=
     os.makedirs(dest, exist_ok=True)
     f = os.path.join(dest, dt.datetime.now().strftime("%Y%m%d_%H%M%S_%f") + ".md")
     tp = os.path.join(cartella, "task.py")
-    chi = ia.utente_di(cartella)["nome"]
+    profilo = ia.utente_di(cartella)
+    chi = profilo["nome"]
+    ruolo = "Lavori come %s. " % profilo["ruolo"] if profilo.get("ruolo") else ""
     righe = ["# Contesto %s: %s" % (cod, c["titolo"]), "",
-             "Cliente: %s. Ti ha avviato la Task list di %s nella cartella di lavoro del cliente (%s)."
+             ruolo + "Cliente: %s. Ti ha avviato la Task list di %s nella cartella di lavoro del cliente (%s). "
+             "Tieni sempre conto della cartella in cui ti trovi: le sue regole (CLAUDE.md), le sue skill e i suoi "
+             "sistemi valgono per questo cliente e vengono prima delle indicazioni generiche."
              % (c["cliente"] or "(da capire)", chi, acc["cartella"]),
              "Sistemi configurati in questa cartella (.mcp.json): %s." % (", ".join(acc["server_sap"]) or "nessuno"),
              "Scegli tu il server e il mandante SAP corretti in base alla richiesta: sviluppo per modifiche e prove, "
              "qualità per verifiche, produzione solo in lettura salvo richiesta esplicita di " + chi + ". Se non è chiaro "
-             "quale sistema usare, chiedilo. Segui le regole e le skill di questa cartella.",
+             "quale sistema usare, chiedilo.",
              "Questo file è una fotografia: il contesto vivo sta nella Task list. Se ti serve la versione "
              "aggiornata (nuove mail o chat arrivate mentre lavori) rileggila con:",
              '  python "%s" mostra %s' % (tp, cod),

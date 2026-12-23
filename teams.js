@@ -113,11 +113,12 @@ async function leggi() {
     const altri = [...new Set(tenuti.filter((m) => !String(m.from || '').endsWith(me)).map((m) => m.imdisplayname).filter(Boolean))];
     const titolo = c.threadProperties.topic || (tp === 'chat' ? 'Chat con ' + altri.join(', ') : tp === 'space' ? 'Canale' : 'Riunione');
     const allegati = [];
-    const righe = [];
+    const messaggi = [];   // uno per riga di chat: una chat con piu' argomenti si divide fra i contesti
     let k = 0;
     for (const m of tenuti) {
       const t = new Date(m.originalarrivaltime);
-      righe.push(`[${pad(t.getDate())}/${pad(t.getMonth() + 1)} ${pad(t.getHours())}:${pad(t.getMinutes())}] ${m.imdisplayname || ''}: ${testoDaHtml(m.content)}`);
+      const msg = { data: locale(t), allegati: [], testo: `[${pad(t.getDate())}/${pad(t.getMonth() + 1)} ${pad(t.getHours())}:${pad(t.getMinutes())}] ${m.imdisplayname || ''}: ${testoDaHtml(m.content)}` };
+      messaggi.push(msg);
       if (!dirAll) continue;
       for (const src of [...String(m.content || '').matchAll(/<img[^>]+src="(https:\/\/[^"]*\/objects\/[^"]+)"/g)].map((x) => x[1])) {
         try {
@@ -130,6 +131,7 @@ async function leggi() {
           const f = path.join(dir, `${++k}_immagine${ext}`);
           fs.writeFileSync(f, await r.body());
           allegati.push(f);
+          msg.allegati.push(f);
         } catch { /* immagine non scaricabile: si va avanti */ }
       }
     }
@@ -139,7 +141,7 @@ async function leggi() {
       fonte: 'teams', rif: `teams:${c.id}:${ultimo.id}`, data: locale(new Date(tenuti[0].originalarrivaltime)),
       data_iso: isoLocale(dUlt), mittente: altri.join(', ') || NOME_UTENTE, email: '',
       oggetto: (tp === 'space' ? '[canale] ' : tp === 'meeting' ? '[riunione] ' : '') + titolo,
-      testo: righe.join('\n'), link: `https://teams.microsoft.com/l/message/${encodeURIComponent(c.id)}/${ultimo.id}`,
+      testo: messaggi.map((m) => m.testo).join('\n'), messaggi, link: `https://teams.microsoft.com/l/message/${encodeURIComponent(c.id)}/${ultimo.id}`,
       allegati,
     });
   }

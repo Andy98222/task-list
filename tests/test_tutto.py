@@ -321,7 +321,6 @@ class TestArchivio(Base):
         self.assertEqual(sorted(x.split("/")[1] for x in z.namelist()), ["1_f.png", "contesto.json"])
 
 
-
 class TestServer(Base):
     def setUp(self):
         super().setUp()
@@ -374,6 +373,104 @@ class TestServer(Base):
 
 def inviata(i, oggetto, testo="ok"):
     return dict(mail(i, oggetto), fonte="mail-inviata", rif="S%d" % i, email="", testo=testo)
+
+
+class TestChatDivise(Base):
+    """Una chat Teams con piu' argomenti: ogni messaggio va nel suo contesto."""
+    def chat(self, n, *testi, foto=()):
+        msgs = [{"data": "2026-12-23 08:%02d" % (10 * n + k), "testo": "[23/12 08:%02d] Rossi: %s" % (10 * n + k, t),
+                 "allegati": [f for i, f in foto if i == k]} for k, t in enumerate(testi)]
+        return {"fonte": "teams", "rif": "teams:19:abc@x:%d" % n, "data": msgs[0]["data"],
+                "data_iso": "2026-12-23T08:%02d:00" % (10 * n + 9), "mittente": "Rossi", "email": "",
+                "oggetto": "Chat con Rossi", "testo": "\n".join(m["testo"] for m in msgs), "messaggi": msgs,
+                "link": "", "allegati": [f for _, f in foto]}
+
+    def foto(self, nome):
+        p = os.path.join(self.dir, "tmp", nome)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(b"x")
+        return p
+
+    @staticmethod
+    def risposta(*righe):
+        finta = IAFinta([])
+
+        def esegui(cfg, prompt):
+            if "CONTESTI DA AGGIORNARE" in prompt:
+                return finta(cfg, prompt)
+            finta.chiamate.append(prompt)
+            return json.dumps({"elementi": [dict(zip(("n", "azione", "contesto", "messaggi"), r)) for r in righe]})
+        esegui.chiamate = finta.chiamate
+        return esegui
+
+    def per_titolo(self):
+        with db.apri(self.db) as con:
+            return {c["titolo"]: db.elementi(con, c["codice"]) for c in db.lista(con)}
+
+    def test_messaggi_e_immagini_vanno_nel_loro_contesto(self):
+        e = self.chat(1, "prezzo", "report", "totali", foto=[(0, self.foto("a.png")), (2, self.foto("b.png"))])
+        self.giro([], self.risposta((0, "nuovo", "N1", [1]), (0, "nuovo", "N2", [2, 3])), teams=[e])
+        c = self.per_titolo()
+        self.assertEqual([x["testo"] for x in c["Titolo N1"]], ["[23/12 08:10] Rossi: prezzo"])
+        self.assertEqual([x["testo"] for x in c["Titolo N2"]], ["[23/12 08:11] Rossi: report\n[23/12 08:12] Rossi: totali"])
+        self.assertEqual([[a["nome"] for a in c[t][0]["allegati"]] for t in ("Titolo N1", "Titolo N2")], [["a.png"], ["b.png"]])
+        self.assertEqual(c["Titolo N2"][0]["data"], "2026-12-23 08:11")
+
+    def test_messaggio_dimenticato_segue_il_precedente(self):
+        self.giro([], self.risposta((0, "nuovo", "N1", [1]), (0, "nuovo", "N2", [3])),
+                  teams=[self.chat(1, "uno", "due", "tre")])
+        self.assertIn("due", self.per_titolo()["Titolo N1"][0]["testo"])
+
+    def test_messaggio_in_due_contesti_porta_l_immagine_in_entrambi(self):
+        e = self.chat(1, "tutti e due", "report", foto=[(0, self.foto("a.png"))])
+        self.giro([], self.risposta((0, "nuovo", "N1", [1]), (0, "nuovo", "N2", [1, 2])), teams=[e])
+        for els in self.per_titolo().values():
+            self.assertEqual(len(els[0]["allegati"]), 1)
+            self.assertTrue(os.path.exists(os.path.join(self.dir, els[0]["allegati"][0]["file"])))
+
+    def test_parte_scartata(self):
+        e = self.chat(1, "auguri", "report", foto=[(0, self.foto("a.png"))])
+        st = self.giro([], self.risposta((0, "scarta", "", [1]), (0, "nuovo", "N1", [2])), teams=[e])
+        self.assertEqual((st["scartati"], st["nuovi"]), (1, 1))
+        self.assertFalse(os.path.exists(e["allegati"][0]))
+        self.assertNotIn("auguri", self.per_titolo()["Titolo N1"][0]["testo"])
+
+    def test_divisa_senza_messaggi_non_scrive(self):
+        with self.assertRaises(ValueError):
+            self.giro([], self.risposta((0, "nuovo", "N1"), (0, "nuovo", "N2")), teams=[self.chat(1, "a", "b")])
+        self.assertEqual(self.per_titolo(), {})
+
+    def test_non_si_rilegge_al_giro_dopo(self):
+        e = self.chat(1, "a", "b")
+        self.giro([], self.risposta((0, "nuovo", "N1", [1]), (0, "nuovo", "N2", [2])), teams=[e])
+        st = self.giro([], IAFinta([], errore=True), teams=[e])
+        self.assertEqual(st["nuovi"], 0)
+
+    def test_l_ia_vede_i_blocchi_precedenti_della_stessa_chat(self):
+        self.giro([], self.risposta((0, "nuovo", "N1")), teams=[self.chat(1, "vorrei i totali")])
+        ia2 = self.risposta((0, "nuovo", "N2"))
+        self.giro([], ia2, teams=[self.chat(2, "non capisco dove")])
+        self.assertIn('"precedenti"', ia2.chiamate[0].split("ELEMENTI:\n")[1])
+        self.assertIn("vorrei i totali", ia2.chiamate[0])
+
+    def test_sposta_da_un_ora_in_poi(self):
+        e = self.chat(1, "prezzo [immagine]", "report", "totali [immagine]", foto=[(0, self.foto("a.png")), (2, self.foto("b.png"))])
+        self.giro([mail(1, "altro")], self.risposta((0, "nuovo", "N1"), (1, "nuovo", "N2")), teams=[e])
+        with db.apri(self.db) as con:
+            cod = {c["titolo"]: c["codice"] for c in db.lista(con)}
+        da, a = next(t for t, els in self.per_titolo().items() if els[0]["fonte"] == "teams"), None
+        a = next(t for t in cod if t != da)
+        eid = str(self.per_titolo()[da][0]["id"])
+        with self.assertRaises(SystemExit):
+            self.cli("sposta", eid, cod[a], "--da", "07:00", "--senza-ia")
+        self.cli("sposta", eid, cod[a], "--da", "08:11", "--senza-ia")
+        c = self.per_titolo()
+        self.assertEqual(c[da][0]["testo"], "[23/12 08:10] Rossi: prezzo [immagine]")
+        nuovo = next(x for x in c[a] if x["fonte"] == "teams")
+        self.assertEqual((nuovo["data"], len(nuovo["allegati"])), ("2026-12-23 08:11", 1))
+        self.assertIn("b.png", nuovo["allegati"][0]["file"])
+        self.assertTrue(os.path.exists(os.path.join(self.dir, nuovo["allegati"][0]["file"])))
 
 
 class TestInviate(Base):
@@ -657,6 +754,24 @@ class TestDispatcher(Base):
 
     def lavora(self, cod, **k):
         return dispatcher.lavora(cod, cfg=self.cfg, cartella=self.tl, dbpath=self.dbp, avvia=self.avvia, **k)
+
+    def test_istruzioni_dicono_il_ruolo(self):
+        import dispatcher
+        acc = {"cartella": self.tl, "server_sap": []}
+
+        def testo(utente, sola_lettura):
+            with open(os.path.join(self.tl, "config.json"), "w", encoding="utf-8") as f:
+                json.dump({"utente": utente}, f)
+            with db.apri(self.dbp) as con:
+                nome = dispatcher.scrivi_istruzioni(con, self.cod, acc, "", self.tl, sola_lettura)
+            with open(nome, encoding="utf-8") as f:
+                return f.read()
+
+        for sola_lettura in (False, True):
+            self.assertIn("Lavori come sviluppatore SAP ABAP.",
+                          testo({"nome": "Mario Rossi", "ruolo": "sviluppatore SAP ABAP"}, sola_lettura))
+            self.assertIn("Tieni sempre conto della cartella in cui ti trovi", testo({}, sola_lettura))
+        self.assertNotIn("Lavori come", testo({"nome": "Mario Rossi", "ruolo": ""}, False))
 
     def test_scoperta_memoria_e_sessione_mantenuta(self):
         r1 = self.lavora(self.cod, richiesta="analizza")

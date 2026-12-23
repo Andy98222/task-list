@@ -12,7 +12,7 @@
   python task.py valuta [<rif>]                       l'IA rilegge i testi: scadenza, urgenza, attesa, fase
   python task.py aggiungi --task "..." [--cliente X] [--prompt "..."]       nuovo contesto
   python task.py aggiungi --a <rif> --testo "..." [--senza-ia]             elemento in un contesto esistente
-  python task.py sposta <id elemento> <rif contesto> [--senza-ia]
+  python task.py sposta <id elemento> <rif contesto> [--da HH:MM] [--senza-ia]     --da: solo i messaggi da quell'ora
   python task.py unisci <rif da> <rif in> [--senza-ia]
   python task.py proponi-unioni                                          (solo proposta, non scrive)
   python task.py lavora <rif> [--richiesta "..."] [--fondo] [--cliente X] [--agente claude|codex|...]
@@ -147,6 +147,7 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
     p = sub.add_parser("sposta")
     p.add_argument("elemento", type=int)
     p.add_argument("rif")
+    p.add_argument("--da", help="chat con piu' argomenti: sposta solo i messaggi da quest'ora in poi")
     p.add_argument("--senza-ia", action="store_true")
     p = sub.add_parser("unisci")
     p.add_argument("da")
@@ -254,11 +255,24 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
                 print("Aggiunto %s: %s" % (c["codice"], c["titolo"]))
         elif args.cmd == "sposta":
             c = trova(con, args.rif)
-            db.sposta_elemento(con, args.elemento, c["codice"], cartella)
+            eid = args.elemento
+            origine = con.execute("SELECT c.codice FROM elementi e JOIN contesti c ON c.id=e.contesto_id WHERE e.id=?",
+                                  (eid,)).fetchone()
+            if args.da:
+                try:
+                    eid = db.stacca_messaggi(con, eid, args.da)
+                except ValueError as e:
+                    raise SystemExit(str(e))
+            db.sposta_elemento(con, eid, c["codice"], cartella)
             if not args.senza_ia:
-                el = dict(con.execute("SELECT * FROM elementi WHERE id=?", (args.elemento,)).fetchone())
-                _rigenera(con, c["codice"], [el], ia.config(cartella), cartella)
-            print("Elemento %d spostato in %s" % (args.elemento, c["codice"]))
+                cfg = ia.config(cartella)
+                el = next(e for e in db.elementi(con, c["codice"]) if e["id"] == eid)
+                _rigenera(con, c["codice"], [el], cfg, cartella)
+                if args.da and origine["codice"] != c["codice"]:
+                    _rigenera(con, origine["codice"], [dict(el, fonte="messaggi spostati", allegati=[], oggetto=(
+                        "Spostati nel contesto %s (%s): qui non servono piu'" % (c["codice"], c["titolo"][:120])))],
+                        cfg, cartella)
+            print("Elemento %d spostato in %s" % (eid, c["codice"]))
         elif args.cmd == "unisci":
             a, b = trova(con, args.da), trova(con, args.in_)
             if a["codice"] == b["codice"]:
