@@ -33,6 +33,11 @@ all'assistente a usarla.
 - **Si pulisce.** I contesti chiusi da più di 60 giorni vengono eliminati con le loro foto, senza copia.
 - **Timesheet.** La pagina `/timesheet` propone le ore del mese per cliente e commessa, con i campi di CAT2, da lavoro con
   Claude Code, chiamate Teams e task. Si modifica nella pagina e le modifiche restano.
+- **Tipi di lavoro.** Sviluppo, analisi, trasporto e promemoria hanno ognuno le proprie fasi; un task può restare in attesa
+  della prova di qualcuno, avere un riassunto dello stato attuale ed essere collegato a quello da cui è nato.
+- **Impostazioni.** Dalla pagina `/impostazioni` si cambiano tipi e fasi, frequenza del giro, caselle e account Teams,
+  comandi e modello degli agenti, terminale, sicurezza e porta. Ogni salvataggio tiene la versione precedente in `backup/`.
+- **Statistiche.** La pagina `/statistiche` mostra tempi di chiusura dei task e token spesi, per periodo e cliente.
 - **Non dipende da un fornitore.** L'IA del giro automatico e gli agenti dei clienti si configurano in
   `config.json`: Claude Code, Codex, Gemini, Ollama o un endpoint compatibile OpenAI.
 
@@ -148,9 +153,12 @@ lettura, salvo tua richiesta esplicita.
 | `processi.py` | stato e chiusura degli agenti aperti |
 | `ia.py` | chiamata all'IA, indipendente dal fornitore |
 | `timesheet.py`, `timesheet.html` | ore e commesse in formato CAT2 |
+| `statistiche.py`, `statistiche.html` | tempi di chiusura e token |
+| `impostazioni.py` | lettura, controllo e salvataggio delle impostazioni |
+| `web/` | pagine, stile e script comuni |
 | `db.py` | archivio SQLite (contesti, elementi, allegati, sessioni) |
 | `dispatcher.py` | apertura degli agenti nelle cartelle dei clienti, memoria degli accessi |
 | `task.py` | riga di comando |
-| `server.py`, `index.html`, `task.bat` | pagina web locale |
+| `server.py`, `task.bat` | server locale delle pagine |
 | `skill/task-list/SKILL.md` | skill di Claude Code |
 | `docs/DESIGN.md`, `docs/DESIGN_v3_avanzamento.md` | scelte di progetto |

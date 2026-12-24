@@ -18,11 +18,24 @@ CARTELLA = os.path.dirname(os.path.abspath(__file__))
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
+def nome_da_email(email):
+    """mario.rossi@example.com -> Mario Rossi (stessa regola in teams.js)"""
+    parti = re.split(r"[._-]+", re.sub(r"\d+", "", (email or "").partition("@")[0]))
+    return " ".join(p.capitalize() for p in parti if p)
+
+
+def indirizzi(cfg):
+    """Tutti gli indirizzi dell'utente: email aziendale, altre caselle di Outlook, altri account Teams."""
+    tutti = [utente(cfg)["email"]] + list((cfg.get("mail") or {}).get("caselle") or []) + list((cfg.get("teams") or {}).get("account") or [])
+    return list(dict.fromkeys(x.lower() for x in tutti if x))
+
+
 def utente(cfg):
-    """Profilo dell'utente (config.json > "utente"), con valori neutri se manca."""
+    """Profilo dell'utente (config.json > "utente"), con valori neutri se manca. Il nome, se non e' indicato, si ricava
+    dall'email aziendale."""
     u = dict(cfg.get("utente") or {})
-    u.setdefault("nome", "l'utente")
     u.setdefault("email", "")
+    u["nome"] = u.get("nome") or nome_da_email(u["email"]) or "l'utente"
     u.setdefault("ruolo", "consulente/sviluppatore SAP")
     u.setdefault("azienda", "")
     u.setdefault("clienti_extra", [])

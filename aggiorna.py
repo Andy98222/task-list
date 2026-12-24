@@ -17,12 +17,13 @@ import db
 import ia
 import raggruppa
 import sicurezza
+import statistiche
 import timesheet
 
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 RE_CITAZIONE = re.compile(r"^(?:-{3,}.*|(?:Da|From):[^\n]*\r?\n(?:Inviato|Data|Sent|Date):.*)$", re.I | re.M)
-MARGINE_INVIATE = dt.timedelta(hours=2)       # Outlook puo' mostrare in ritardo una mail inviata; i doppioni si saltano
+MARGINE_INVIATE = 2                           # ore: Outlook puo' mostrare in ritardo una mail inviata; i doppioni si saltano
 RE_CASE_SAP = re.compile(r"^\s*((r|re|i|fw|fwd)\s*:\s*)*case\s+\d+/\d{4}", re.I)
 
 
@@ -36,15 +37,19 @@ def escludi(e):
     return email.endswith("@sap.com") or bool(RE_CASE_SAP.match(e.get("oggetto") or ""))
 
 
-def estrai_mail(cartella, da, tmp, min_kb):
+def estrai_mail(cartella, da, tmp, min_kb, cartelle=(), casella=""):
     out = os.path.join(tmp, "mail.json")
     r = subprocess.run(
         ["pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", _p(cartella, "estrai_mail.ps1"),
          "-Da", da, "-Out", out, "-Allegati", os.path.join(tmp, "mail"), "-MinKB", str(min_kb),
-         "-Me", ia.utente_di(cartella)["email"]],
+         "-Me", ia.utente_di(cartella)["email"]] + (["-Cartelle", "|".join(cartelle)] if cartelle else [])
+        + (["-Casella", casella] if casella else []),
         capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
     if r.returncode != 0:
         raise RuntimeError("estrazione mail fallita: " + (r.stderr or r.stdout)[-500:])
+    for riga in r.stdout.splitlines():
+        if riga.startswith("cartella non trovata"):
+            logging.warning("Outlook%s: %s", " " + casella if casella else "", riga)
     with open(out, encoding="utf-8-sig") as f:
         mail = json.load(f) or []
     return [{"fonte": "mail", "rif": m["id"], "data": m["data_mail"], "data_iso": m["data_iso"],
@@ -58,12 +63,13 @@ def senza_citazione(testo):
     return (testo[:m.start()].strip() if m else "") or testo
 
 
-def estrai_inviate(cartella, da):
+def estrai_inviate(cartella, da, casella="", miei=()):
     fd, out = tempfile.mkstemp(suffix=".json")
     os.close(fd)
     try:
         r = subprocess.run(["pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", _p(cartella, "estrai_inviate.ps1"),
-                            "-Da", da, "-Out", out, "-Me", ia.utente_di(cartella)["email"]],
+                            "-Da", da, "-Out", out, "-Me", ia.utente_di(cartella)["email"]]
+                           + (["-Casella", casella] if casella else []) + (["-Miei", "|".join(miei)] if len(miei) > 1 else []),
                            capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
         if r.returncode != 0:
             raise RuntimeError("estrazione inviate fallita: " + (r.stderr or r.stdout)[-400:])
@@ -77,12 +83,15 @@ def estrai_inviate(cartella, da):
              "allegati": []} for m in mail]
 
 
-def estrai_teams(cartella, da, tmp, cfg_t):
+def estrai_teams(cartella, da, tmp, cfg_t, account=""):
+    os.makedirs(tmp, exist_ok=True)
     out = os.path.join(tmp, "teams.json")
     cmd = ["node", _p(cartella, "teams.js"), "leggi", "--da", da, "--out", out,
            "--allegati", os.path.join(tmp, "teams"), "--max", str(cfg_t.get("max_conversazioni", 50))]
     if not cfg_t.get("riunioni", True):
         cmd.append("--no-riunioni")
+    if account:
+        cmd += ["--account", account]
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=600,
                        cwd=cartella, creationflags=NO_WINDOW)
     if r.returncode != 0:
@@ -90,6 +99,29 @@ def estrai_teams(cartella, da, tmp, cfg_t):
     with open(out, encoding="utf-8") as f:
         d = json.load(f)
     return d["fino"], d["elementi"], d.get("chiamate") or []
+
+
+def _cartelle_di(cartelle, casella, caselle):
+    """Le cartelle in piu' di una casella: "indirizzo/percorso"; senza indirizzo sono della principale."""
+    out = []
+    for c in cartelle:
+        primo, _, resto = c.partition("/")
+        sua = primo.lower() if primo.lower() in caselle else ""
+        if sua == casella:
+            out.append(resto if sua else c)
+    return out
+
+
+def _senza_doppioni(elementi):
+    """Via lo stesso messaggio arrivato a due caselle o letto da due account Teams."""
+    rif, mail, out = set(), {}, []
+    for e in elementi:
+        casella = e.pop("casella", None)
+        if e["rif"] in rif or (casella is not None and mail.setdefault((e["email"], e["oggetto"], e["testo"]), casella) != casella):
+            continue
+        rif.add(e["rif"])
+        out.append(e)
+    return out
 
 
 def giro(cartella=CARTELLA, cfg=None, estrai_m=estrai_mail, estrai_t=estrai_teams, esegui=None,
@@ -101,33 +133,53 @@ def giro(cartella=CARTELLA, cfg=None, estrai_m=estrai_mail, estrai_t=estrai_team
         with db.apri(dbpath) as con:
             da_mail = db.leggi_stato(con, "ultimo_mail", cfg["mail"].get("inizio", "2026-11-23T00:00:00"))
             da_inviate = db.leggi_stato(con, "ultimo_inviate", da_mail)
-            primo_t = (dt.datetime.now() - dt.timedelta(days=cfg["teams"].get("giorni_primo_giro", 2)))
-            da_teams = db.leggi_stato(con, "ultimo_teams", primo_t.strftime("%Y-%m-%dT%H:%M:%S"))
+            primo_t = (dt.datetime.now() - dt.timedelta(days=cfg["teams"].get("giorni_primo_giro", 2))).strftime("%Y-%m-%dT%H:%M:%S")
+            da_teams = db.leggi_stato(con, "ultimo_teams", primo_t)
+            # "" = casella e account principali; ogni altro ha il suo punto di ripartenza
+            caselle = [""] + [c.lower() for c in cfg["mail"].get("caselle") or []]
+            account = [""] + [a.lower() for a in cfg["teams"].get("account") or []]
+            da = {("mail", c): db.leggi_stato(con, "ultimo_mail:" + c, da_mail) for c in caselle[1:]}
+            da.update({("inviate", c): db.leggi_stato(con, "ultimo_inviate:" + c, da_mail) for c in caselle[1:]})
+            da.update({("teams", a): db.leggi_stato(con, "ultimo_teams:" + a, primo_t) for a in account[1:]})
+            da.update({("mail", ""): da_mail, ("inviate", ""): da_inviate, ("teams", ""): da_teams})
 
-        elementi, nuovo_stato, chiamate = [], {}, []
-        if cfg["mail"].get("attivo", True):
-            m = estrai_m(cartella, da_mail, tmp, cfg["mail"].get("immagini_min_kb", 20))
-            elementi += m
-            if m:
-                nuovo_stato["ultimo_mail"] = max(e["data_iso"] for e in m)
-        if cfg["mail"].get("inviate", True):
+        elementi, nuovo_stato, chiamate, miei = [], {}, [], ia.indirizzi(cfg)
+        # caselle e account nuovi partono da qui anche se per ora sono vuoti o non si leggono
+        nuovo_stato.update({"ultimo_%s:%s" % k: v for k, v in da.items() if k[1]})
+        for c in caselle:
+            chiave = ":" + c if c else ""
+            if cfg["mail"].get("attivo", True):
+                try:
+                    altre = _cartelle_di(cfg["mail"].get("cartelle") or [], c, caselle[1:])
+                    m = estrai_m(cartella, da["mail", c], tmp, cfg["mail"].get("immagini_min_kb", 20), *([altre, c] if altre or c else []))
+                    elementi += [dict(e, casella=c) for e in m] if len(caselle) > 1 else m
+                    if m:
+                        nuovo_stato["ultimo_mail" + chiave] = max(e["data_iso"] for e in m)
+                except Exception as e:
+                    if not c:
+                        raise
+                    logging.warning("casella %s non letta: %s", c, str(e)[:400])      # le altre vanno avanti, qui si riprova
+            if cfg["mail"].get("inviate", True):
+                try:
+                    inizio = dt.datetime.fromisoformat(da["inviate", c]) - dt.timedelta(
+                        hours=cfg["mail"].get("margine_inviate_ore", MARGINE_INVIATE))
+                    i = estrai_i(cartella, inizio.strftime("%Y-%m-%dT%H:%M:%S"), *([c, miei] if len(caselle) > 1 else []))
+                    # niente valutatori (le ha scritte l'utente), ma i link si disattivano come nelle altre
+                    elementi += [dict(e, testo=sicurezza.disattiva(e["testo"]), oggetto=sicurezza.disattiva(e["oggetto"]))
+                                 for e in i]
+                    nuovo_stato["ultimo_inviate" + chiave] = max([da["inviate", c]] + [e["data_iso"] for e in i])
+                except Exception as e:                      # come Teams: si riprova al giro dopo
+                    logging.warning("posta inviata non letta%s: %s", " (%s)" % c if c else "", str(e)[:400])
+        for a in account if cfg["teams"].get("attivo", True) else []:
             try:
-                inizio = dt.datetime.fromisoformat(da_inviate) - MARGINE_INVIATE
-                i = estrai_i(cartella, inizio.strftime("%Y-%m-%dT%H:%M:%S"))
-                # niente valutatori (le ha scritte l'utente), ma i link si disattivano come nelle altre
-                elementi += [dict(e, testo=sicurezza.disattiva(e["testo"]), oggetto=sicurezza.disattiva(e["oggetto"]))
-                             for e in i]
-                nuovo_stato["ultimo_inviate"] = max([da_inviate] + [e["data_iso"] for e in i])
-            except Exception as e:                      # come Teams: si riprova al giro dopo
-                logging.warning("posta inviata non letta: %s", str(e)[:400])
-        if cfg["teams"].get("attivo", True):
-            try:
-                fino, t, *resto = estrai_t(cartella, da_teams, tmp, cfg["teams"])
-                chiamate = resto[0] if resto else []
+                fino, t, *resto = estrai_t(cartella, da["teams", a], os.path.join(tmp, "account_" + str(account.index(a))) if a else tmp,
+                                           cfg["teams"], *([a] if a else []))
+                chiamate += resto[0] if resto else []
                 elementi += t
-                nuovo_stato["ultimo_teams"] = fino
+                nuovo_stato["ultimo_teams" + (":" + a if a else "")] = fino
             except Exception as e:                      # Teams giu' non ferma le mail
-                logging.warning("Teams non letto: %s", str(e)[:400])
+                logging.warning("Teams non letto%s: %s", " (%s)" % a if a else "", str(e)[:400])
+        elementi = _senza_doppioni(elementi)
 
         try:
             with db.apri(dbpath) as con:
@@ -135,6 +187,11 @@ def giro(cartella=CARTELLA, cfg=None, estrai_m=estrai_mail, estrai_t=estrai_team
                 timesheet.sincronizza(con, cartella)
         except Exception:                               # il timesheet non ferma mail e Teams
             logging.exception("timesheet non aggiornato")
+        try:
+            with db.apri(dbpath) as con:                # Claude Code cancella le trascrizioni vecchie: i token si copiano
+                statistiche.sincronizza(con, cartella)
+        except Exception:
+            logging.exception("statistiche non aggiornate")
         with db.apri(dbpath) as con:
             gia = db.visti(con, [e["rif"] for e in elementi])
         nuovi = [e for e in elementi if e["rif"] not in gia and not escludi(e)]

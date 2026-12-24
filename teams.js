@@ -1,6 +1,7 @@
 // Lettura di Teams per la Task list (solo lettura). Edge headless, profilo dedicato, accesso SSO.
 //   node teams.js leggi --da <ISO locale> --out <file.json> --allegati <cartella> [--max 50] [--no-riunioni]
 //   node teams.js chiamate --da <ISO locale> --out <file.json> [--max 200]   solo chiamate e riunioni (primo carico)
+//   --account <email>          un altro account, oltre a quello di Windows: ha il suo profilo e il suo accesso (vale per tutti i comandi)
 //   node teams.js login        Edge visibile sullo stesso profilo, solo se l'SSO chiede un'interazione
 // Uscita JSON: {fino: <ISO locale>, chiamate: [{rif, inizio, fine, titolo, partecipanti, tipo}], elementi: [{fonte:'teams', rif, data, data_iso, mittente, oggetto, testo, link, allegati}]}
 // Si leggono i messaggi arrivati in (da, fino]; il giro dopo riparte da `fino`.
@@ -10,7 +11,12 @@ const path = require('path');
 const os = require('os');
 const fs = require('fs');
 let NOME_UTENTE = 'io';
-try { NOME_UTENTE = (JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8')).utente || {}).nome || NOME_UTENTE; } catch {}
+try {
+  const u = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8')).utente || {};
+  const daEmail = String(u.email || '').split('@')[0].replace(/\d+/g, '').split(/[._-]+/).filter(Boolean)   // come ia.nome_da_email
+    .map((p) => p[0].toUpperCase() + p.slice(1).toLowerCase()).join(' ');
+  NOME_UTENTE = u.nome || daEmail || NOME_UTENTE;
+} catch {}
 let chromium;
 try { ({ chromium } = require('playwright-core')); } catch {
   try {
@@ -20,10 +26,11 @@ try { ({ chromium } = require('playwright-core')); } catch {
     process.exit(2);
   }
 }
-const PROFILO = path.join(process.env.LOCALAPPDATA || os.homedir(), 'task-mail', 'profilo-teams');  // fuori da OneDrive: cookie di sessione
-const URL_TEAMS = 'https://teams.microsoft.com/v2/';
-
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : d; };
+const ACCOUNT = String(arg('--account', '') || '').toLowerCase();
+const PROFILO = path.join(process.env.LOCALAPPDATA || os.homedir(), 'task-mail',    // fuori da OneDrive: cookie di sessione
+  'profilo-teams' + (ACCOUNT ? '-' + ACCOUNT.replace(/[^a-z0-9.@-]/g, '_') : ''));
+const URL_TEAMS = 'https://teams.microsoft.com/v2/' + (ACCOUNT ? '?login_hint=' + encodeURIComponent(ACCOUNT) : '');
 const pad = (x) => String(x).padStart(2, '0');
 const locale = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const isoLocale = (d) => `${locale(d).replace(' ', 'T')}:${pad(d.getSeconds())}`;
@@ -113,7 +120,7 @@ async function leggi(soloChiamate = false) {
     const u = page.url();
     await ctx.close();
     if (/login\.microsoftonline|login\.live|\/oauth2\//.test(u)) {
-      console.error('LOGIN: Teams chiede un accesso interattivo. Una volta sola: node teams.js login');
+      console.error('LOGIN: Teams chiede un accesso interattivo. Una volta sola: node teams.js login' + (ACCOUNT ? ' --account ' + ACCOUNT : ''));
       process.exit(3);
     }
     throw new Error('Teams non ha fornito il token del servizio chat (pagina: ' + u.slice(0, 80) + ')');

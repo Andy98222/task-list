@@ -1,8 +1,13 @@
-"""Server locale per la pagina della Task list: http://127.0.0.1:8765/"""
+"""Server locale per le pagine della Task list: http://127.0.0.1:8765/ (la porta e' in config.json > porta).
+
+Risponde solo a questo PC e solo alle proprie pagine: un sito aperto nel browser non puo' ne' leggere ne' scrivere. Le
+scritture che cambiano comandi, regole e pianificazione chiedono anche il token che sta nella pagina Impostazioni."""
 import datetime as dt
+import hmac
 import json
 import mimetypes
 import os
+import secrets
 import subprocess
 import sys
 import threading
@@ -11,14 +16,34 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import aggiorna
+import avanzamento
 import db
 import dispatcher
 import ia
+import impostazioni
 import processi
+import statistiche
 import timesheet
 
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
-PORTA = 8765
+PORTA = impostazioni.PORTA               # predefinita
+PAGINE = {(): "index.html", ("index.html",): "index.html", ("timesheet",): "timesheet.html", ("statistiche",): "statistiche.html",
+          ("impostazioni",): "impostazioni.html"}
+RISORSE = {"stile.css": "text/css; charset=utf-8", "comune.js": "text/javascript; charset=utf-8"}
+PROTETTE = ("/api/impostazioni", "/api/regole", "/api/pianificazione")
+MAX_CORPO = 5_000_000
+
+
+class Rifiutata(Exception):
+    """Richiesta non partita dalle pagine della Task list."""
+
+
+def porta(cartella=CARTELLA):
+    try:
+        p = ia.config(cartella).get("porta", PORTA)
+    except (OSError, ValueError):
+        return PORTA
+    return p if isinstance(p, int) and not isinstance(p, bool) and 1024 <= p <= 65535 else PORTA
 
 
 def _versione():
@@ -29,14 +54,15 @@ def _versione():
 VERSIONE = _versione()       # letta all'avvio: e' quella del codice in esecuzione
 
 
-def pagina(cartella, nome="index.html"):
+def pagina(cartella, nome="index.html", token=""):
     """La pagina con il tema predefinito dell'utente (config.json > utente.tema: scuro, chiaro, sistema)."""
     try:
         tema = ia.utente_di(cartella).get("tema")
     except ValueError:       # config.json non leggibile: la pagina si apre lo stesso
         tema = None
-    with open(os.path.join(cartella, nome), "rb") as f:
-        return f.read().replace(b"{tema}", (tema if tema in ("scuro", "chiaro", "sistema") else "sistema").encode())
+    with open(os.path.join(CARTELLA, "web", nome), "rb") as f:
+        return f.read().replace(b"{tema}", (tema if tema in ("scuro", "chiaro", "sistema") else "sistema").encode()) \
+            .replace(b"{token}", token.encode())
 
 
 def _avvia_giro():
@@ -45,7 +71,10 @@ def _avvia_giro():
                             creationflags=ia.NO_WINDOW)
 
 
-def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_giro):
+def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_giro, pianificazione=None):
+    """pianificazione: (leggi, imposta) dell'attivita' di Windows; i test ne passano una finta."""
+    leggi_pian, imposta_pian = pianificazione or (impostazioni.leggi_pianificazione, impostazioni.imposta_pianificazione)
+    token = secrets.token_urlsafe(32)        # nuovo a ogni avvio
     dbpath = dbpath or db.percorso(cartella)
     radice_all = os.path.realpath(os.path.join(cartella, "allegati"))
 
@@ -62,6 +91,9 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
             self.send_header("Content-Type", tipo)
             self.send_header("Content-Length", str(len(b)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(b)
 
@@ -69,18 +101,68 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
             self._invia(codice, json.dumps(dati, ensure_ascii=False).encode("utf-8"),
                         "application/json; charset=utf-8")
 
+        def _controlla(self, scrive=False):
+            """Host: un altro nome che porta a 127.0.0.1 non basta. Origin: chi scrive deve essere una nostra pagina."""
+            nostri = ["%s:%d" % (h, self.server.server_address[1]) for h in ("127.0.0.1", "localhost")]
+            if self.headers.get("Host", "").lower() not in nostri:
+                raise Rifiutata("richiesta non ammessa: indirizzo diverso da 127.0.0.1")
+            if not scrive:
+                return
+            origine = self.headers.get("Origin")
+            protetta = urllib.parse.urlparse(self.path).path in PROTETTE
+            if (origine is None and protetta) or (origine is not None and origine.lower() not in ["http://" + h for h in nostri]):
+                raise Rifiutata("richiesta non ammessa: non arriva dalle pagine della Task list")
+            if protetta:
+                if self.headers.get_content_type() != "application/json":
+                    raise Rifiutata("richiesta non ammessa: formato diverso da JSON")
+                if not hmac.compare_digest(self.headers.get("X-Token", "").encode("utf-8", "replace"), token.encode()):
+                    raise Rifiutata("pagina non più valida (il server è stato riavviato): ricaricala e ripeti le modifiche")
+
+        def _corpo(self):
+            n = int(self.headers.get("Content-Length", 0))
+            if not 0 <= n <= MAX_CORPO:
+                raise ValueError("richiesta troppo grande")
+            corpo = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(corpo, dict):
+                raise ValueError("richiesta non valida")
+            return corpo
+
+        def _scarta_corpo(self):
+            """Con dati non letti Windows puo' interrompere la connessione prima che il rifiuto arrivi."""
+            self.close_connection = True
+            try:
+                self.connection.settimeout(2)
+                self.rfile.read(max(0, min(int(self.headers.get("Content-Length", 0)), MAX_CORPO)))
+            except (OSError, ValueError):
+                pass
+
         def do_GET(self):
+            try:
+                self._controlla()
+            except Rifiutata as e:
+                return self._json(403, {"errore": str(e)})
             u = urllib.parse.urlparse(self.path)
             parti = [urllib.parse.unquote(p) for p in u.path.split("/") if p]
             try:
-                if not parti or parti == ["index.html"]:
-                    return self._invia(200, pagina(cartella), "text/html; charset=utf-8")
-                if parti == ["timesheet"]:
-                    return self._invia(200, pagina(cartella, "timesheet.html"), "text/html; charset=utf-8")
+                if tuple(parti) in PAGINE:
+                    nome = PAGINE[tuple(parti)]
+                    return self._invia(200, pagina(cartella, nome, token if nome == "impostazioni.html" else ""), "text/html; charset=utf-8")
+                if len(parti) == 2 and parti[0] == "web" and parti[1] in RISORSE:
+                    with open(os.path.join(CARTELLA, "web", parti[1]), "rb") as f:
+                        return self._invia(200, f.read(), RISORSE[parti[1]])
+                if parti == ["api", "impostazioni"]:
+                    return self._json(200, impostazioni.leggi(cartella))
+                if parti == ["api", "regole"]:
+                    with db.apri(dbpath) as con:
+                        return self._json(200, self._regole(con))
+                if parti == ["api", "pianificazione"]:
+                    return self._json(200, leggi_pian())
                 if parti == ["api", "timesheet"]:
                     m = urllib.parse.parse_qs(u.query).get("mese", [dt.date.today().strftime("%Y-%m")])[0]
                     with db.apri(dbpath) as con:
                         return self._json(200, timesheet.mese(con, m, cartella))
+                if parti == ["api", "statistiche"]:
+                    return self._statistiche(urllib.parse.parse_qs(u.query))
                 if parti == ["api", "quarantena"]:
                     with db.apri(dbpath) as con:
                         return self._json(200, db.quarantena(con))
@@ -100,7 +182,7 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
                         c = db.contesto(con, parti[2])
                         if not c:
                             return self._json(404, {"errore": "contesto non trovato"})
-                        return self._json(200, dict(c, elementi=db.elementi(con, parti[2])))
+                        return self._json(200, dict(c, elementi=db.elementi(con, parti[2]), parenti=db.parenti(con, parti[2])))
                 if parti and parti[0] == "allegati":
                     p = os.path.realpath(os.path.join(cartella, *parti))
                     if not p.startswith(radice_all + os.sep) or not os.path.isfile(p):
@@ -112,6 +194,13 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
                 self._json(500, {"errore": str(e)})
 
         def do_POST(self):
+            try:
+                self._controlla(scrive=True)
+            except Rifiutata as e:
+                self._scarta_corpo()
+                return self._json(403, {"errore": str(e)})
+            if urllib.parse.urlparse(self.path).path in PROTETTE:
+                return self._protette(urllib.parse.urlparse(self.path).path.rsplit("/", 1)[1])
             if urllib.parse.urlparse(self.path).path == "/api/aggiorna":
                 try:
                     with uno_alla_volta:
@@ -124,8 +213,7 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
                 return self._timesheet(urllib.parse.urlparse(self.path).path.rsplit("/", 1)[1])
             if urllib.parse.urlparse(self.path).path == "/api/lavora":
                 try:
-                    n = int(self.headers.get("Content-Length", 0))
-                    body = json.loads(self.rfile.read(n) or b"{}")
+                    body = self._corpo()
                     ris = dispatcher.lavora(str(body["codice"]), richiesta=str(body.get("richiesta") or ""),
                                             cliente=body.get("cliente") or None, cartella=cartella, dbpath=dbpath)
                     return self._json(200, ris)
@@ -136,8 +224,7 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
             if urllib.parse.urlparse(self.path).path != "/api/contesti":
                 return self._json(404, {"errore": "non trovato"})
             try:
-                n = int(self.headers.get("Content-Length", 0))
-                body = json.loads(self.rfile.read(n) or b"{}")
+                body = self._corpo()
                 cod = str(body["codice"])
                 with db.apri(dbpath) as con:
                     if not db.contesto(con, cod):
@@ -146,6 +233,20 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
                         db.imposta_completato(con, cod, bool(body["completato"]), dt.date.today().isoformat())
                     if body.get("note") is not None:
                         db.aggiorna_contesto(con, cod, note=str(body["note"]))
+                    if body.get("tipo"):
+                        db.imposta_tipo(con, cod, str(body["tipo"]))
+                    if body.get("stato_attuale") is not None:
+                        if str(body["stato_attuale"]).strip():
+                            db.imposta_stato_attuale(con, cod, body["stato_attuale"])
+                        else:
+                            db.aggiorna_contesto(con, cod, stato_attuale="", stato_attuale_data="")
+                    if body.get("in_attesa_di") is not None:
+                        db.aggiorna_contesto(con, cod, in_attesa_di=" ".join(str(body["in_attesa_di"]).split())[:200])
+                    if body.get("padre") is not None:
+                        padre = str(body["padre"]).strip()
+                        if padre and not db.contesto(con, padre):
+                            raise ValueError("task non trovato: %s" % padre)
+                        db.imposta_padre(con, cod, padre)
                     if body.get("fase"):
                         db.imposta_fase(con, cod, str(body["fase"]), "impostata dalla pagina", "manuale")
                     if body.get("priorita"):
@@ -156,13 +257,61 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
                 self._json(200, dict(r, agente=processi.stati(cartella).get(cod, "")))
             except KeyError:
                 self._json(400, {"errore": "codice mancante"})
+            except ValueError as e:
+                self._json(400, {"errore": str(e)})
             except Exception as e:
                 self._json(500, {"errore": str(e)})
 
+        def _regole(self, con):
+            return {"regole": db.regole(con), "predefinite": avanzamento.REGOLE, "versione": db.versione_regole(con),
+                    "usi": db.usi_regole(con), "fissi": list(avanzamento.TIPI_IA)}
+
+        def _protette(self, cosa):
+            """Impostazioni, tipi e fasi, pianificazione: gia' passate da _controlla."""
+            try:
+                body = self._corpo()
+                if cosa == "impostazioni":
+                    if not isinstance(body.get("modifiche"), list) or any(not isinstance(m, dict) for m in body["modifiche"]):
+                        raise ValueError("elenco delle modifiche mancante")
+                    ris = impostazioni.salva(cartella, body["modifiche"], str(body.get("versione") or ""))
+                    return self._json(200, dict(impostazioni.leggi(cartella), salvato=ris))
+                if cosa == "regole":
+                    with db.apri(dbpath) as con:
+                        prima = json.dumps(db.regole(con), ensure_ascii=False, indent=1).encode("utf-8")
+                        db.salva_regole(con, body.get("regole"), str(body.get("versione") or ""), body.get("sostituzioni"))
+                        copia = impostazioni.copia_prima(cartella, "regole", prima)
+                        ris = self._regole(con)
+                    return self._json(200, dict(ris, salvato={"copia": copia}))
+                imposta_pian(body.get("minuti"))
+                return self._json(200, leggi_pian())
+            except db.InUso as e:
+                self._json(409, {"errore": str(e), "usi": e.usi})
+            except db.Conflitto as e:
+                self._json(409, {"errore": str(e), "conflitto": True})
+            except impostazioni.NonValido as e:
+                self._json(400, {"errore": "ci sono valori da correggere, non ho salvato nulla", "errori": e.errori})
+            except ValueError as e:
+                self._json(400, {"errore": str(e)})
+            except Exception as e:
+                self._json(500, {"errore": str(e)})
+
+        def _statistiche(self, q):
+            avviso = ""
+            try:
+                with db.apri(dbpath) as con:
+                    statistiche.sincronizza(con, cartella)
+            except Exception as e:           # i dati gia' raccolti si vedono lo stesso
+                avviso = "token non aggiornati: %s" % e
+            try:
+                with db.apri(dbpath) as con:
+                    r = statistiche.calcola(con, *(q.get(k, [""])[0] for k in ("dal", "al", "cliente")))
+            except ValueError as e:
+                return self._json(400, {"errore": str(e)})
+            self._json(200, dict(r, avviso=avviso))
+
         def _timesheet(self, cosa):
             try:
-                n = int(self.headers.get("Content-Length", 0))
-                body = json.loads(self.rfile.read(n) or b"{}")
+                body = self._corpo()
                 with db.apri(dbpath) as con:
                     if cosa == "righe":
                         ris = timesheet.salva_riga(con, body)
@@ -206,26 +355,43 @@ def assicura():
 
 
 def _server_aggiornato():
+    base = "http://127.0.0.1:%d" % porta()
     try:
-        with urllib.request.urlopen("http://127.0.0.1:%d/api/contesti" % PORTA, timeout=5) as r:
+        with urllib.request.urlopen(base + "/api/contesti", timeout=5) as r:
             r.read(1)
     except OSError:
         return False
     try:
-        with urllib.request.urlopen("http://127.0.0.1:%d/api/versione" % PORTA, timeout=5) as r:
+        with urllib.request.urlopen(base + "/api/versione", timeout=5) as r:
             return json.load(r)["versione"] == VERSIONE
     except (OSError, ValueError, KeyError):
         return False         # server di prima della v3: non conosce /api/versione
 
 
+def _porte_da_fermare(cartella=CARTELLA):
+    """Quella in uso, quella dell'ultimo avvio (se la porta e' appena cambiata) e la predefinita."""
+    porte = {porta(cartella), PORTA}
+    with db.apri(db.percorso(cartella)) as con:
+        ultima = db.leggi_stato(con, "server_porta")
+    return sorted(porte | ({int(ultima)} if ultima.isdigit() else set()))
+
+
 def _ferma_server():
-    ps = ("Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort %d -State Listen | ForEach-Object { "
+    ps = ("Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort %s -State Listen -ErrorAction SilentlyContinue | ForEach-Object { "
           "Get-CimInstance Win32_Process -Filter ('ProcessId=' + $_.OwningProcess) } | "
-          "Where-Object { $_.CommandLine -like '*server.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }" % PORTA)
+          "Where-Object { $_.CommandLine -like '*server.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
+          % ",".join(map(str, _porte_da_fermare())))
     subprocess.run(["powershell", "-NoProfile", "-Command", ps], timeout=30)
 
 
 if __name__ == "__main__":
     if "--assicura" in sys.argv:
         sys.exit(assicura())
-    crea_server().serve_forever()
+    if "--indirizzo" in sys.argv:        # per task.bat
+        print("http://127.0.0.1:%d/" % porta())
+        sys.exit(0)
+    _porta = porta()
+    _server = crea_server(porta=_porta)
+    with db.apri(db.percorso()) as _con:
+        db.scrivi_stato(_con, "server_porta", str(_porta))
+    _server.serve_forever()

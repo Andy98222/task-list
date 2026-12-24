@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="it" data-base="{tema}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Impostazioni</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/web/stile.css">
+<script src="/web/comune.js"></script>
+<style>
+  #tutto { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 22px; align-items: start; }
+  #sezioni { display: grid; gap: 2px; position: sticky; top: 14px; }
+  #sezioni a { padding: 7px 12px; border-radius: 9px; text-decoration: none; color: var(--tenue); }
+  #sezioni a:hover { background: var(--sup2); color: var(--testo); } #sezioni a[aria-current] { background: var(--acc-f); color: var(--acc); font-weight: 600; }
+  #sezioni b { color: var(--avv); }
+  #corpo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding-bottom: 80px; max-width: 980px; }
+  .voce { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 6px 22px; padding: 14px 0; border-top: 1px solid var(--bordo); }
+  .card > .voce:first-of-type { border-top: 0; }
+  .voce.larga { grid-template-columns: minmax(0, 1fr); } .voce .nome { font-weight: 600; } .voce .nota { margin-top: 2px; }
+  .voce input:not([type=checkbox]):not([type=number]), .voce textarea { width: 100%; } .voce textarea { font: 13px/1.5 Consolas, monospace; resize: vertical; }
+  .voce.cambiata .nome::after { content: " · da salvare"; color: var(--avv); font-weight: 400; }
+  .sotto { display: flex; gap: 4px 12px; align-items: center; flex-wrap: wrap; margin-top: 5px; font-size: 12px; color: var(--tenue); }
+  .quando { padding: 0 8px; border-radius: 999px; background: var(--sup2); }
+  .link { background: none; border: 0; padding: 0; color: var(--acc); cursor: pointer; text-decoration: underline; }
+  .avviso { color: var(--avv); font-size: 12px; } .voce .err { font-size: 13px; }
+  .blocco { border: 1px solid var(--bordo); border-radius: 10px; padding: 10px 12px; margin-top: 8px; display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); align-items: end; }
+  .blocco label { display: grid; gap: 3px; font-size: 12px; color: var(--tenue); } .blocco label > * { font-size: 14px; color: var(--testo); }
+  .blocco label.riga, .fase label.riga { display: flex; gap: 6px; align-items: center; }
+  .tipo-testa { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .tipo-testa input { font-weight: 600; }
+  .fase { display: grid; grid-template-columns: minmax(120px, 2fr) 90px minmax(140px, 3fr) 125px 190px; gap: 8px; align-items: center; padding: 6px 0; }
+  .fase .err { grid-column: 1 / -1; } .mosse { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+  #barra { position: fixed; left: 0; right: 0; bottom: 0; background: var(--sup); border-top: 1px solid var(--bordo); box-shadow: var(--ombra); padding: 10px 28px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; z-index: 3; }
+  #corpo .nota { overflow-wrap: anywhere; }
+  @media (max-width: 800px) {
+    #tutto { grid-template-columns: minmax(0, 1fr); } #sezioni { position: static; display: flex; overflow-x: auto; min-width: 0; } #sezioni a { white-space: nowrap; }
+    .voce { grid-template-columns: minmax(0, 1fr); } .fase { grid-template-columns: minmax(0, 1fr) 90px; border-top: 1px solid var(--bordo); } .fase > :nth-child(3) { grid-column: 1 / -1; }
+  }
+</style>
+</head>
+<body>
+<nav id="nav" aria-label="Pagine"><a href="/">Task</a> <a href="/timesheet">Timesheet</a> <a href="/statistiche">Statistiche</a> <a href="/impostazioni">Impostazioni</a></nav>
+<header><h1>Impostazioni</h1><span id="msg" role="status"></span></header>
+<main id="contenuto" data-token="{token}"><div id="tutto"><nav id="sezioni" aria-label="Sezioni"></nav><div id="corpo"><div class="nota">caricamento…</div></div></div></main>
+<div id="barra" hidden><b id="quante"></b><button class="btn primo" id="salva">Salva</button><button class="btn" id="annulla">Annulla le modifiche</button><button class="btn" id="rileggi" hidden>Rileggi e tieni le mie modifiche</button><span id="esito" class="err" role="alert"></span></div>
+<script>
+const token = $("contenuto").dataset.token;
+let imp = null, reg = null, pian = null, bozza = null, sost = {tipi: {}, fasi: {}}, usi = [], errTipi = "";
+const nuovi = new Map(), errori = new Map();                  // percorso -> valore da salvare, percorso -> messaggio
+const copia = x => JSON.parse(JSON.stringify(x)), uguali = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const sezione = () => { const h = location.hash.slice(1); return imp && imp.sezioni.some(s => s.id === h) ? h : "tipi"; };
+const voce = p => imp.voci.find(v => v.percorso === p), attuale = v => nuovi.has(v.percorso) ? nuovi.get(v.percorso) : v.valore;
+const opz = (v, t, sel) => `<option value="${esc(v)}" ${sel ? "selected" : ""}>${esc(t)}</option>`;
+
+async function chiedi(u, corpo) {
+  const r = await fetch("/api/" + u, corpo ? {method: "POST", headers: {"Content-Type": "application/json", "X-Token": token}, body: JSON.stringify(corpo)} : {cache: "no-store"});
+  const j = await r.json().catch(() => ({errore: "risposta non valida"}));
+  if (!r.ok) throw Object.assign(new Error(j.errore), {dati: j});
+  return j;
+}
+function avviso(t, err) { $("msg").textContent = t; $("msg").className = err ? "err" : ""; }
+
+// ---------- un controllo per ogni genere di valore ----------
+const inRighe = x => (x || []).join("\n");
+function leggiRighe(t, comando, prima) {
+  const r = t.split("\n");
+  if (!comando) return r.map(x => x.trim()).filter(Boolean);
+  while (r.length > 1 && r[r.length - 1] === "" && (prima || []).at(-1) !== "") r.pop();      // l'a capo finale non e' un argomento
+  return r;
+}
+function controllo(v) {
+  const x = attuale(v), p = `data-p="${esc(v.percorso)}" aria-label="${esc(v.etichetta)}"`, u = v.unita ? ` <span class="nota">${v.unita}</span>` : "";
+  switch (v.campo) {
+    case "si_no": return `<input type="checkbox" ${p} ${x ? "checked" : ""}>`;
+    case "intero": case "numero": return `<input type="number" ${p} min="${v.min}" max="${v.max}" step="${v.campo === "intero" ? 1 : "any"}" value="${esc(x)}">${u}`;
+    case "scelta": return `<select ${p}>${v.opzioni.map(o => opz(o, String(o).replace(".", ","), o === x)).join("")}</select>`;
+    case "data": return `<input type="date" ${p} value="${esc(x)}">`;
+    case "data_ora": return `<input type="datetime-local" step="1" ${p} value="${esc(x)}">`;
+    case "comando": case "elenco": return `<textarea ${p} spellcheck="false" rows="${Math.min(16, Math.max(3, (x || []).length + 1))}">${esc(inRighe(x))}</textarea>`;
+    case "ambiente": return `<textarea ${p} spellcheck="false" rows="${Object.keys(x || {}).length + 2}">${esc(Object.entries(x || {}).map(([k, a]) => k + "=" + a).join("\n"))}</textarea>`;
+    case "skill": return htmlSkill(v, x || []);
+    case "clienti": return htmlClienti(v, x || {});
+    default: return `<input type="text" spellcheck="false" ${p} value="${esc(x)}">`;
+  }
+}
+function valoreDi(el, v) {
+  switch (v.campo) {
+    case "si_no": return el.checked;
+    case "intero": case "numero": return el.value === "" ? null : Number(el.value);
+    case "scelta": return v.opzioni.find(o => String(o) === el.value);
+    case "data_ora": return el.value.length === 16 ? el.value + ":00" : el.value;
+    case "comando": return leggiRighe(el.value, true, v.valore);
+    case "elenco": return leggiRighe(el.value);
+    case "ambiente": return Object.fromEntries(leggiRighe(el.value).map(r => { const i = r.indexOf("="); return i < 0 ? [r, ""] : [r.slice(0, i).trim(), r.slice(i + 1)]; }));
+    default: return el.value;
+  }
+}
+const campoB = (i, k, t, x, extra = "") => `<label>${t}<input data-i="${esc(i)}" data-k="${k}" value="${esc(x)}" ${extra}></label>`;
+function htmlSkill(v, x) {
+  return `<div data-editor="${esc(v.percorso)}">${x.map((s, i) => `<div class="blocco">${campoB(i, "nome", "Skill", s.nome)}${campoB(i, "perche", "A che cosa serve", s.perche)}
+    ${campoB(i, "testo", "Se il task contiene", (s.quando || {}).testo)}${campoB(i, "mcp_server", "Se c'è il server MCP", (s.quando || {}).mcp_server)}${campoB(i, "mcp_env", "Se nel server c'è la variabile", (s.quando || {}).mcp_env)}
+    <label class="riga"><input type="checkbox" data-i="${i}" data-k="verifica" ${s.verifica ? "checked" : ""}> anche durante «verifica»</label>
+    <button class="btn piccolo" data-togli="${i}">Togli</button></div>`).join("") || '<div class="nota">Nessuna skill.</div>'}
+    <button class="btn piccolo" data-aggiungi style="margin-top:8px">Aggiungi skill</button></div>`;
+}
+const rigaCliente = d => typeof d === "string" ? {cartella: d} : d;
+function htmlClienti(v, x) {
+  return `<div data-editor="${esc(v.percorso)}">${Object.entries(x).map(([n, d]) => { const c = rigaCliente(d); return `<div class="blocco">${campoB(n, "nome", "Cliente", n)}${campoB(n, "cartella", "Cartella", c.cartella)}
+    <label>Avvio<select data-i="${esc(n)}" data-k="avvio">${opz("", "automatico", !c.avvio)}${opz("bat", "bat del cliente", c.avvio === "bat")}${opz("diretto", "diretto", c.avvio === "diretto")}</select></label>
+    ${campoB(n, "bat", "File bat (facoltativo)", c.bat)}<button class="btn piccolo" data-togli="${esc(n)}">Togli</button></div>`; }).join("") || '<div class="nota">Nessun cliente particolare: le cartelle vengono trovate da sole.</div>'}
+    <button class="btn piccolo" data-aggiungi style="margin-top:8px">Aggiungi cliente</button></div>`;
+}
+
+// ---------- disegno ----------
+function testoPredefinito(v) {
+  const p = v.predefinito;
+  if (p == null) return "";
+  if (typeof p === "boolean") return p ? "sì" : "no";
+  if (Array.isArray(p)) return p.length ? p.join(" ") : "vuoto";
+  if (typeof p === "object") return Object.entries(p).map(([k, a]) => k + "=" + a).join(" ") || "vuoto";
+  return p === "" ? "vuoto" : String(p) + (v.unita ? " " + v.unita : "");
+}
+function htmlVoce(v) {
+  const larga = ["skill", "clienti", "comando", "ambiente"].includes(v.campo), pre = testoPredefinito(v), e = errori.get(v.percorso);
+  return `<div class="voce ${larga ? "larga" : ""} ${nuovi.has(v.percorso) ? "cambiata" : ""}" data-voce="${esc(v.percorso)}">
+    <div><div class="nome">${esc(v.etichetta)}</div><div class="nota">${esc(v.spiegazione)}</div></div>
+    <div>${controllo(v)}
+      ${v.segnaposto ? `<div class="nota">Segnaposto: ${v.segnaposto.map(s => `{${s}}`).join(" ")}</div>` : ""}
+      ${"impostata" in v && v.valore ? `<div class="nota">chiave ${v.impostata ? "impostata" : "non impostata"} su questo PC</div>` : ""}
+      ${imp.avvisi.filter(a => a.percorso === v.percorso).map(a => `<div class="avviso">${esc(a.testo)}</div>`).join("")}
+      <div class="err" role="alert">${esc(e || "")}</div>
+      <div class="sotto"><span class="quando">${esc(imp.quando[v.quando])}</span>${pre ? `<span>Predefinito: ${esc(pre.length > 160 ? pre.slice(0, 160) + "…" : pre)}</span>` : ""}
+        ${v.predefinito != null && !uguali(attuale(v), v.predefinito) ? `<button class="link" data-ripristina="${esc(v.percorso)}">Ripristina</button>` : ""}</div></div></div>`;
+}
+function disegna() {
+  const s = sezione();
+  $("sezioni").innerHTML = imp.sezioni.map(x => { const n = imp.voci.filter(v => v.sezione === x.id && nuovi.has(v.percorso)).length + (x.id === "tipi" && tipiCambiati() ? 1 : 0);
+    return `<a href="#${x.id}" ${x.id === s ? 'aria-current="true"' : ""}>${esc(x.nome)}${n ? ` <b title="modifiche da salvare">●</b>` : ""}</a>`; }).join("");
+  if (s === "tipi") $("corpo").innerHTML = htmlTipi();
+  else {
+    const gruppi = new Map();
+    for (const v of imp.voci.filter(v => v.sezione === s)) { const g = v.gruppo || imp.sezioni.find(x => x.id === s).nome; gruppi.set(g, [...(gruppi.get(g) || []), v]); }
+    $("corpo").innerHTML = (s === "prelievo" ? htmlPianificazione() : "") + [...gruppi].map(([g, vv]) => `<section class="card"><h2>${esc(g)}</h2>${vv.map(htmlVoce).join("")}</section>`).join("") +
+      `<div class="nota">Le impostazioni stanno in ${esc(imp.file)}. A ogni salvataggio la versione precedente finisce nella cartella backup.</div>`;
+  }
+  barra();
+}
+function barra() {
+  $("barra").hidden = !nuovi.size; $("quante").textContent = nuovi.size === 1 ? "1 modifica da salvare" : nuovi.size + " modifiche da salvare";
+}
+function cambia(v, x, ridisegna) {
+  uguali(x, v.valore) ? nuovi.delete(v.percorso) : nuovi.set(v.percorso, x);
+  errori.delete(v.percorso);
+  if (ridisegna) return disegna();
+  const d = document.querySelector(`[data-voce="${CSS.escape(v.percorso)}"]`); if (d) { d.classList.toggle("cambiata", nuovi.has(v.percorso)); d.querySelector(".err").textContent = ""; }
+  barra();
+}
+
+// ---------- frequenza del giro ----------
+function htmlPianificazione() {
+  const n = pian && pian.minuti;
+  return `<section class="card"><h2>Ogni quanto leggere mail e chat</h2><div class="voce"><div><div class="nome">Frequenza del giro automatico</div>
+    <div class="nota">È l'attività pianificata di Windows «TaskDaMail». Il valore qui accanto è letto da Windows; cambia solo con il pulsante.</div></div>
+    <div>${!pian ? '<span class="nota">leggo da Windows…</span>' : pian.errore ? `<span class="err">${esc(pian.errore)}</span>` : `
+      <form id="pian" class="sotto" style="font-size:14px"><input type="number" id="minuti" min="2" max="1440" required aria-label="Minuti fra un giro e l'altro" value="${n || 10}"> minuti
+      <button class="btn">${n ? "Cambia in Windows" : "Crea in Windows"}</button></form>
+      <div class="nota">${n ? `Adesso ogni ${n} minuti (${esc(pian.stato)}).` : "Attività non trovata: il giro automatico non è attivo."}
+        ${pian.ultimo ? `Ultimo ${esc(pian.ultimo)}, ` : ""}${pian.prossimo ? `prossimo ${esc(pian.prossimo)}.` : ""} Predefinito: 10 minuti.</div>`}</div></div></section>`;
+}
+async function caricaPian() {
+  try { pian = await chiedi("pianificazione"); } catch (e) { pian = {errore: "non riesco a leggere l'attività: " + e.message}; }
+  if (sezione() === "prelievo" && !(document.activeElement || document.body).closest("#corpo")) disegna();
+}
+
+// ---------- tipi e fasi ----------
+const tipiCambiati = () => reg && !uguali(bozza, reg.regole);
+const usiDi = (t, f) => { const u = reg.usi[t] || {}; return f === undefined ? Object.values(u).reduce((a, b) => a + b, 0) : u[f] || 0; };
+const quanti = n => n ? `${n} task` : "";
+function htmlTipi() {
+  return `<div class="nota">Ogni tipo ha le sue fasi; la percentuale è quella del task quando la fase è conclusa. Rinominare non cambia l'avanzamento; cambiare una percentuale sì, per tutti i task in quella fase.
+      «Attende la prova»: conclusa la fase tocca a qualcuno provare, quindi non può valere 100%. Un tipo senza fasi è un promemoria: aperto o fatto.</div>
+    ${bozza.tipi.map((t, i) => `<section class="card" data-t="${i}"><div class="tipo-testa"><input data-k="nome" value="${esc(t.nome)}" aria-label="Nome del tipo">
+      <span class="nota">${t.id ? `<code>${esc(t.id)}</code> ` : "nuovo "}${quanti(usiDi(t.id))}</span><span class="destra mosse">${mosse("tipo", i, bozza.tipi.length)}
+      <button class="btn piccolo" data-a="togli-tipo" ${reg.fissi.includes(t.id) ? 'disabled title="Serve al giro automatico: si può solo rinominare"' : ""}>Elimina</button></span></div>
+      ${t.fasi.map((f, k) => `<div class="fase" data-f="${k}"><input data-k="nome" value="${esc(f.nome)}" aria-label="Nome della fase" placeholder="nome della fase">
+        <span><input type="number" min="1" max="100" data-k="percento" value="${f.percento ?? ""}" aria-label="Percentuale" style="width:64px"> %</span>
+        <input data-k="prova" value="${esc(f.prova)}" aria-label="Che cosa serve per dirla conclusa" placeholder="che cosa serve per dirla conclusa">
+        <label class="riga nota"><input type="checkbox" data-k="attende_prova" ${f.attende_prova ? "checked" : ""}> attende la prova</label>
+        <span class="mosse">${mosse("fase", k, t.fasi.length)}<button class="btn piccolo" data-a="togli-fase">Togli</button> <span class="nota">${quanti(f.id ? usiDi(t.id, f.id) : 0)}</span></span></div>`).join("") || '<div class="nota" style="margin:8px 0">Nessuna fase: aperto o fatto, senza percentuale.</div>'}
+      <button class="btn piccolo" data-a="nuova-fase">Aggiungi fase</button></section>`).join("")}
+    <div><button class="btn" data-a="nuovo-tipo">Aggiungi tipo</button></div>
+    <section class="card"><h2>Priorità dalla scadenza</h2><div class="sotto" style="font-size:14px">Alta se mancano al massimo <input type="number" min="0" max="60" data-g="giorni_alta" value="${bozza.giorni_alta}" aria-label="Giorni per la priorità alta"> giorni,
+      media se ne mancano al massimo <input type="number" min="0" max="365" data-g="giorni_media" value="${bozza.giorni_media}" aria-label="Giorni per la priorità media"></div>
+      <div class="nota" style="margin-top:6px">Predefinito: ${reg.predefinite.giorni_alta} e ${reg.predefinite.giorni_media}. La priorità scelta a mano prevale sempre.</div></section>
+    ${usi.length ? `<section class="card"><h2>Da sostituire</h2><div class="nota">Quello che togli è in uso: scegli che cosa mettere al suo posto, poi salva di nuovo.</div>${usi.map(htmlUso).join("")}</section>` : ""}
+    <div class="sotto" style="font-size:14px"><button class="btn primo" data-a="salva" ${tipiCambiati() ? "" : "disabled"}>Salva tipi e fasi</button>
+      <button class="btn" data-a="annulla" ${tipiCambiati() ? "" : "disabled"}>Annulla</button><button class="btn" data-a="predefiniti">Riporta ai predefiniti</button>
+      <span class="quando nota">Vale subito</span><span id="err-tipi" class="err" role="alert">${esc(errTipi)}</span></div>`;
+}
+const mosse = (cosa, i, n) => `<button class="btn piccolo" data-a="su-${cosa}" aria-label="Sposta prima" ${i ? "" : "disabled"}>↑</button><button class="btn piccolo" data-a="giu-${cosa}" aria-label="Sposta dopo" ${i < n - 1 ? "" : "disabled"}>↓</button>`;
+function htmlUso(u) {
+  const t = bozza.tipi.find(x => x.id === u.tipo), scelte = u.fase ? [["nessuna", "da iniziare"], ...((t || {}).fasi || []).filter(f => f.id).map(f => [f.id, f.nome])] : bozza.tipi.filter(x => x.id).map(x => [x.id, x.nome]);
+  const ora = u.fase ? (sost.fasi[u.tipo] || {})[u.fase] : sost.tipi[u.tipo];
+  return `<div class="sotto" style="font-size:14px">${esc(u.testo)}: <select data-uso-t="${esc(u.tipo)}" data-uso-f="${esc(u.fase)}" aria-label="Sostituzione">${opz("", "scegli…", !ora)}${scelte.map(([v, n]) => opz(v, n, v === ora)).join("")}</select></div>`;
+}
+const scambia = (a, i, j) => { [a[i], a[j]] = [a[j], a[i]]; };
+async function azioneTipi(a, i, k) {
+  const t = bozza.tipi[i];
+  if (a === "su-tipo") scambia(bozza.tipi, i, i - 1);
+  if (a === "giu-tipo") scambia(bozza.tipi, i, i + 1);
+  if (a === "su-fase" || a === "giu-fase") {          // le percentuali restano al loro posto: devono crescere
+    const j = k + (a === "su-fase" ? -1 : 1); scambia(t.fasi, k, j); [t.fasi[k].percento, t.fasi[j].percento] = [t.fasi[j].percento, t.fasi[k].percento]; }
+  if (a === "togli-tipo") bozza.tipi.splice(i, 1);
+  if (a === "togli-fase") t.fasi.splice(k, 1);
+  if (a === "nuova-fase") { const u = t.fasi.at(-1); t.fasi.push({nome: "", percento: u ? Math.min(100, u.percento + 10) : 50, prova: "", attende_prova: false}); }
+  if (a === "nuovo-tipo") bozza.tipi.push({nome: "", fasi: []});
+  if (a === "annulla" || a === "predefiniti") { bozza = copia(a === "annulla" ? reg.regole : reg.predefinite); usi = []; sost = {tipi: {}, fasi: {}}; }
+  errTipi = "";
+  if (a === "salva") {
+    try {
+      reg = await chiedi("regole", {regole: bozza, versione: reg.versione, sostituzioni: sost});
+      bozza = copia(reg.regole); usi = []; sost = {tipi: {}, fasi: {}}; avviso("Tipi e fasi salvati");
+    } catch (e) {
+      errTipi = e.message; usi = (e.dati || {}).usi || [];
+      if ((e.dati || {}).conflitto) try { reg = await chiedi("regole"); errTipi += ". Ho riletto quelli attuali: le tue modifiche sono ancora qui, controlla e salva di nuovo."; } catch (x) {}
+    }
+  }
+  disegna();
+  if (a === "nuova-fase") document.querySelector(`[data-t="${i}"] .fase:last-of-type input`)?.focus();
+  if (a === "nuovo-tipo") document.querySelector(`[data-t="${bozza.tipi.length - 1}"] input`)?.focus();
+}
+
+// ---------- eventi ----------
+$("corpo").addEventListener("input", e => {
+  const el = e.target;
+  if (el.dataset.p) { const v = voce(el.dataset.p); return cambia(v, valoreDi(el, v)); }
+  const ed = el.closest("[data-editor]");
+  if (ed && el.dataset.k) {
+    const v = voce(ed.dataset.editor), {i, k} = el.dataset; let x = copia(attuale(v));
+    if (v.campo === "skill") {
+      if (k === "verifica") x[i].verifica = el.checked; else if (["nome", "perche"].includes(k)) x[i][k] = el.value; else x[i].quando = {...x[i].quando, [k]: el.value};
+    } else if (k !== "nome") x[i] = {...rigaCliente(x[i]), [k]: el.value};
+    else return;                                           // il nome e' la chiave: si cambia uscendo dal campo
+    return cambia(v, x);
+  }
+  if (el.dataset.g) { bozza[el.dataset.g] = el.value === "" ? null : Number(el.value); return pulsantiTipi(); }
+  const t = el.closest("[data-t]");
+  if (t && el.dataset.k) {
+    const f = el.closest("[data-f]"), o = f ? bozza.tipi[t.dataset.t].fasi[f.dataset.f] : bozza.tipi[t.dataset.t], k = el.dataset.k;
+    o[k] = k === "attende_prova" ? el.checked : k === "percento" ? (el.value === "" ? null : Number(el.value)) : el.value;
+    pulsantiTipi();
+  }
+});
+const pulsantiTipi = () => { for (const a of ["salva", "annulla"]) document.querySelector(`[data-a="${a}"]`).disabled = !tipiCambiati(); };
+$("corpo").addEventListener("change", e => {
+  const el = e.target, ed = el.closest("[data-editor]");
+  if (el.dataset.usoT !== undefined) { const {usoT, usoF} = el.dataset; if (usoF) (sost.fasi[usoT] ||= {})[usoF] = el.value; else sost.tipi[usoT] = el.value; return; }
+  if (ed && el.dataset.k === "nome") {
+    const v = voce(ed.dataset.editor); if (v.campo !== "clienti") return;
+    const x = attuale(v), n = el.value.trim();
+    if (n !== el.dataset.i && n in x) { el.value = el.dataset.i; return avviso("C'è già un cliente con questo nome", true); }
+    cambia(v, Object.fromEntries(Object.entries(x).map(([k, d]) => [k === el.dataset.i ? n : k, d])), true);
+  }
+});
+$("corpo").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.ripristina) { const v = voce(b.dataset.ripristina); return cambia(v, copia(v.predefinito), true); }
+  if (b.dataset.a) { const t = b.closest("[data-t]"), f = b.closest("[data-f]"); return azioneTipi(b.dataset.a, t && Number(t.dataset.t), f && Number(f.dataset.f)); }
+  const ed = b.closest("[data-editor]"); if (!ed) return;
+  const v = voce(ed.dataset.editor), x = copia(attuale(v));
+  if (b.dataset.aggiungi !== undefined) v.campo === "skill" ? x.push({nome: "", perche: "", quando: {}}) : x["Nuovo cliente"] = {cartella: ""};
+  else if (b.dataset.togli !== undefined) v.campo === "skill" ? x.splice(b.dataset.togli, 1) : delete x[b.dataset.togli];
+  cambia(v, x, true);
+});
+$("corpo").addEventListener("submit", async e => {
+  e.preventDefault();
+  const n = Number($("minuti").value);
+  if (!confirm(`Il giro automatico di mail e chat partirà ogni ${n} minuti. Cambio l'attività pianificata di Windows?`)) return;
+  avviso("Cambio l'attività di Windows…");
+  try { pian = await chiedi("pianificazione", {minuti: n}); avviso(`Fatto: adesso ogni ${pian.minuti} minuti`); } catch (x) { avviso(x.message, true); }
+  disegna();
+});
+$("salva").addEventListener("click", async () => {
+  for (const [p, x] of nuovi) { const v = voce(p); if (!v || !v.conferma) continue;
+    if ((x === v.conferma_se || (v.conferma_sotto && x < v.valore)) && !confirm(v.conferma)) return; }
+  $("salva").disabled = true; $("esito").textContent = ""; errori.clear();
+  try {
+    imp = await chiedi("impostazioni", {versione: imp.versione, modifiche: [...nuovi].map(([percorso, valore]) => ({percorso, valore}))});
+    nuovi.clear(); $("rileggi").hidden = true;
+    avviso("Salvato" + (imp.salvato.riavvio ? ": per la porta nuova rilancia task.bat" : ""));
+  } catch (e) {
+    $("esito").textContent = e.message; $("rileggi").hidden = !(e.dati || {}).conflitto;
+    for (const [p, m] of Object.entries((e.dati || {}).errori || {})) errori.set(p, m);
+    const primo = errori.keys().next().value; if (primo && voce(primo) && voce(primo).sezione !== sezione()) location.hash = voce(primo).sezione;
+  }
+  $("salva").disabled = false; disegna();
+  document.querySelector(".voce .err:not(:empty)")?.scrollIntoView({block: "center"});
+});
+$("annulla").addEventListener("click", () => { nuovi.clear(); errori.clear(); $("esito").textContent = ""; $("rileggi").hidden = true; disegna(); });
+$("rileggi").addEventListener("click", async () => {
+  try { imp = await chiedi("impostazioni"); for (const p of [...nuovi.keys()]) { const v = voce(p); if (!v || uguali(nuovi.get(p), v.valore)) nuovi.delete(p); }
+    $("esito").textContent = "Riletto: controlla le tue modifiche e salva"; $("rileggi").hidden = true; disegna(); } catch (e) { $("esito").textContent = e.message; }
+});
+addEventListener("hashchange", () => { if (imp && reg) { disegna(); scrollTo(0, 0); } });
+addEventListener("beforeunload", e => { if (nuovi.size || tipiCambiati()) e.preventDefault(); });
+(async () => {
+  try { [imp, reg] = await Promise.all([chiedi("impostazioni"), chiedi("regole")]); bozza = copia(reg.regole); disegna(); caricaPian(); }
+  catch (e) { $("corpo").innerHTML = ""; avviso(e.message, true); }
+})();
+</script>
+</body>
+</html>

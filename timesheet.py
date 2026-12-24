@@ -95,12 +95,21 @@ def prepara(con):
         con.executescript(SCHEMA)
 
 
+def _durate(t):
+    """Regole di calcolo da config.json > timesheet; quelle assenti tornano ai valori di partenza."""
+    global PAUSA, CODA, PASSO, CHIAMATE_MAX, CHIAMATE_MIN
+    PAUSA, CODA = dt.timedelta(minutes=t.get("pausa_min", 30)), dt.timedelta(minutes=t.get("coda_min", 10))
+    PASSO = t.get("passo_ore", 0.5)
+    CHIAMATE_MAX, CHIAMATE_MIN = dt.timedelta(hours=t.get("chiamate_max_ore", 4)), dt.timedelta(minutes=t.get("chiamate_min_min", 5))
+
+
 def _cfg(cartella):
     try:
         c = ia.config(cartella)
     except OSError:
         c = {}
     t = dict(c.get("timesheet") or {})
+    _durate(t)
     t["radice"] = os.path.normpath(os.path.join(cartella, c.get("clienti_radice", "..")))
     t["interni"] = tuple(n.lower() for n in t.get("interni") or [])
     t.setdefault("dal", dt.date.today().replace(day=1).isoformat())
@@ -608,8 +617,9 @@ def mese(con, m, cartella=CARTELLA):
     """Tutto quello che serve alla pagina."""
     if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", m or ""):
         raise ValueError("mese non valido: %s" % m)
+    cfg = _cfg(cartella)                 # imposta anche le durate usate da chiamate()
     rr = righe(con, m)
     codici = {c for r in rr for c in r["task"].split()}
     titoli = {r["codice"]: r["titolo"] for r in con.execute("SELECT codice,titolo FROM contesti") if r["codice"] in codici}
     return {"mese": m, "righe": rr, "commesse": commesse(con), "clienti": clienti(con, cartella), "chiamate": chiamate(con, m),
-            "titoli": titoli, "ore_giorno": _cfg(cartella).get("ore_giorno", 8)}
+            "titoli": titoli, "ore_giorno": cfg.get("ore_giorno", 8), "chiamate_max_ore": cfg.get("chiamate_max_ore", 4)}

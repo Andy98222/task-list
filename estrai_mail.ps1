@@ -3,10 +3,20 @@ param(
     [Parameter(Mandatory)][string]$Out,
     [string]$Allegati = '',                # cartella dove salvare le immagini (vuoto = nessuna)
     [int]$MinKB = 20,                      # sotto questa dimensione sono loghi/firme: si saltano
-    [string]$Me = ''                       # email dell'utente se Outlook non la restituisce
+    [string]$Me = '',                      # email dell'utente se Outlook non la restituisce
+    [string]$Cartelle = '',                # altre cartelle oltre alla posta in arrivo: Posta in arrivo/Progetti|Archivio
+    [string]$Casella = ''                  # indirizzo di un'altra casella aperta in Outlook (vuoto = la principale)
 )
 $estImg = @('.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp')
 $ErrorActionPreference = 'Stop'
+
+# cartella predefinita (6 = arrivo, 5 = inviata) della casella principale, o di quella con l'indirizzo dato
+function Get-CartellaDi($ns, [string]$indirizzo, [int]$tipo) {
+    if (-not $indirizzo) { return $ns.GetDefaultFolder($tipo) }
+    foreach ($a in $ns.Accounts) { if ($a.SmtpAddress -eq $indirizzo) { return $a.DeliveryStore.GetDefaultFolder($tipo) } }
+    foreach ($s in $ns.Stores) { if ($s.DisplayName -eq $indirizzo) { return $s.GetDefaultFolder($tipo) } }   # caselle condivise
+    throw "casella non aperta in Outlook: $indirizzo"
+}
 
 function Get-SmtpMittente($m) {
     try {
@@ -21,7 +31,7 @@ function Get-SmtpMittente($m) {
 try {
     $ol = New-Object -ComObject Outlook.Application
     $ns = $ol.GetNamespace('MAPI')
-    $inbox = $ns.GetDefaultFolder(6)
+    $inbox = Get-CartellaDi $ns $Casella 6
 } catch {
     Write-Error "Outlook non raggiungibile: $($_.Exception.Message)"
     exit 1
@@ -34,12 +44,24 @@ if (-not $me) { $me = $Me }
 $dataDa = [datetime]::Parse($Da, [Globalization.CultureInfo]::InvariantCulture)
 # Restrict vuole la data nel formato locale, senza secondi: un minuto di margine, poi filtro esatto
 $filtro = "[ReceivedTime] >= '" + $dataDa.AddMinutes(-1).ToString('g') + "'"
-$items = $inbox.Items.Restrict($filtro)
+
+$daLeggere = @($inbox)
+foreach ($percorso in ($Cartelle -split '\|' | Where-Object { $_.Trim() })) {
+    try {
+        $c = $inbox.Parent
+        foreach ($nome in ($percorso.Trim() -split '[/\\]' | Where-Object { $_ })) { $c = $c.Folders.Item($nome) }
+        $daLeggere += $c
+    } catch { Write-Output "cartella non trovata: $($percorso.Trim())" }     # le altre si leggono lo stesso
+}
+$viste = @{}
+$items = @(foreach ($c in $daLeggere) { $c.Items.Restrict($filtro) })
 
 $res = [System.Collections.Generic.List[object]]::new()
 foreach ($m in $items) {
     try {
         if ($m.Class -ne 43) { continue }          # solo MailItem
+        if ($viste[$m.EntryID]) { continue }       # stessa cartella indicata due volte
+        $viste[$m.EntryID] = $true
         if ($m.ReceivedTime -lt $dataDa) { continue }
         $from = Get-SmtpMittente $m
         # le mail con mittente l'utente in posta in arrivo sono promemoria/inoltri a se stesso: si tengono

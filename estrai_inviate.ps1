@@ -1,7 +1,9 @@
 param(
     [Parameter(Mandatory)][string]$Da,     # ISO, ora locale
     [Parameter(Mandatory)][string]$Out,
-    [string]$Me = ''                       # email dell'utente se Outlook non la restituisce
+    [string]$Me = '',                      # email dell'utente se Outlook non la restituisce
+    [string]$Casella = '',                 # indirizzo di un'altra casella aperta in Outlook (vuoto = la principale)
+    [string]$Miei = ''                     # tutti gli indirizzi dell'utente, separati da |
 )
 # Posta inviata, sola lettura. Le mail con invio programmato stanno gia' qui, ma partono piu' tardi: valgono
 # dall'ora programmata, e finche' non arriva non si leggono.
@@ -9,10 +11,18 @@ $ErrorActionPreference = 'Stop'
 $PROG = 'http://schemas.microsoft.com/mapi/proptag/0x3FEF0040'     # PR_DEFERRED_SEND_TIME, in UTC
 $inv = [Globalization.CultureInfo]::InvariantCulture
 
+# cartella predefinita (6 = arrivo, 5 = inviata) della casella principale, o di quella con l'indirizzo dato
+function Get-CartellaDi($ns, [string]$indirizzo, [int]$tipo) {
+    if (-not $indirizzo) { return $ns.GetDefaultFolder($tipo) }
+    foreach ($a in $ns.Accounts) { if ($a.SmtpAddress -eq $indirizzo) { return $a.DeliveryStore.GetDefaultFolder($tipo) } }
+    foreach ($s in $ns.Stores) { if ($s.DisplayName -eq $indirizzo) { return $s.GetDefaultFolder($tipo) } }   # caselle condivise
+    throw "casella non aperta in Outlook: $indirizzo"
+}
+
 try {
     $ol = New-Object -ComObject Outlook.Application
     $ns = $ol.GetNamespace('MAPI')
-    $items = $ns.GetDefaultFolder(5).Items
+    $items = (Get-CartellaDi $ns $Casella 5).Items
 } catch {
     Write-Error "Outlook non raggiungibile: $($_.Exception.Message)"
     exit 1
@@ -20,12 +30,13 @@ try {
 $mio = ''
 try { $mio = $ns.CurrentUser.AddressEntry.GetExchangeUser().PrimarySmtpAddress } catch {}
 if (-not $mio) { $mio = $Me }
+$tuttiMiei = @($mio, $Casella) + ($Miei -split '\|') | Where-Object { $_ }
 
 function Test-SoloAMe($m) {                 # promemoria a se stesso: arriva gia' dalla posta in arrivo
     foreach ($r in $m.Recipients) {
         $a = $r.Address
         try { $u = $r.AddressEntry.GetExchangeUser(); if ($u) { $a = $u.PrimarySmtpAddress } } catch {}
-        if ($a -ne $mio) { return $false }
+        if ($tuttiMiei -notcontains $a) { return $false }
     }
     return $true
 }

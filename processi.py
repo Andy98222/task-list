@@ -18,6 +18,7 @@ import time
 from ctypes import wintypes
 
 import db
+import ia
 
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
 SESSIONI_CLAUDE = os.path.expanduser("~/.claude/sessions")
@@ -147,6 +148,19 @@ def stati(cartella=CARTELLA, **k):
     return out
 
 
+def attesa(cartella=CARTELLA):
+    """Secondi di inattivita' prima della chiusura automatica; None se spenta (config.json > chiusura)."""
+    c = _chiusura(cartella)
+    return c.get("attesa_s", ATTESA_S) if c.get("automatica", True) else None
+
+
+def _chiusura(cartella):
+    try:
+        return ia.config(cartella).get("chiusura") or {}
+    except (OSError, ValueError):
+        return {}
+
+
 def _termina(pid, nato):
     k = _api()
     if _dettagli(k, pid, False)[0] != nato:        # gia' finito, o pid passato a un altro processo
@@ -182,6 +196,8 @@ def _sono_dentro(cod, vivi, tab):
 def chiudi(cod, cartella=CARTELLA):
     """Contesto completato: chiude il suo agente. Se il comando arriva dall'agente stesso, la chiusura passa a un
     processo staccato che aspetta la fine della risposta. Ritorna '' | 'chiuso' | 'in chiusura'."""
+    if attesa(cartella) is None:
+        return ""
     tab = tabella()
     vivi = [a for a in agenti(cartella, tab) if a["codice"] == cod]
     if not vivi:
@@ -201,8 +217,11 @@ def chiudi(cod, cartella=CARTELLA):
                 raise
 
 
-def chiudi_quando_fermo(cod, cartella=CARTELLA, attesa=ATTESA_S, massimo=ATTESA_MAX_S, passo=2):
+def chiudi_quando_fermo(cod, cartella=CARTELLA, attesa=None, massimo=None, passo=2):
     """Aspetta `attesa` secondi di fila senza lavoro, poi chiude. Si annulla se il contesto viene riaperto."""
+    c = _chiusura(cartella)
+    attesa = c.get("attesa_s", ATTESA_S) if attesa is None else attesa
+    massimo = c.get("attesa_max_s", ATTESA_MAX_S) if massimo is None else massimo
     inizio = fermo_da = time.monotonic()
     while time.monotonic() - inizio < massimo:
         time.sleep(passo)

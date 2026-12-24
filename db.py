@@ -3,6 +3,7 @@ import contextlib
 import datetime as dt
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -58,6 +59,22 @@ CREATE TABLE IF NOT EXISTS quarantena (
   creato TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS visti (rif TEXT PRIMARY KEY, fonte TEXT NOT NULL, data TEXT NOT NULL);
+-- statistiche: token e durate delle risposte degli agenti (vedi statistiche.py)
+CREATE TABLE IF NOT EXISTS stat_uso (
+  id TEXT PRIMARY KEY,              -- id della risposta o del turno: la stessa in due file conta una volta
+  codice TEXT NOT NULL,
+  quando TEXT NOT NULL,             -- AAAA-MM-GG HH:MM
+  modello TEXT NOT NULL DEFAULT '',
+  input INTEGER NOT NULL DEFAULT 0,
+  cache_scritta INTEGER NOT NULL DEFAULT 0,
+  cache_letta INTEGER NOT NULL DEFAULT 0,
+  output INTEGER NOT NULL DEFAULT 0,
+  durata_ms INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS stat_file (file TEXT PRIMARY KEY, segno TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS stat_archivio (  -- task eliminati dalla pulizia: solo date e cliente, nessun testo
+  codice TEXT PRIMARY KEY, cliente TEXT NOT NULL, creato TEXT NOT NULL, data_completamento TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS stato (chiave TEXT PRIMARY KEY, valore TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_el_ctx ON elementi(contesto_id);
 """
@@ -135,7 +152,7 @@ def sposta(cartella=CARTELLA, attesa=10):
     return nuovo
 
 
-def copia_di_riserva(cartella=CARTELLA, oggi=None, tieni=7):
+def copia_di_riserva(cartella=CARTELLA, oggi=None, tieni=None):
     """Una copia al giorno in backup/, solo quando l'archivio sta fuori dalla cartella dell'app."""
     p = percorso(cartella)
     if p != _nuovo(cartella) or not os.path.exists(p):
@@ -143,6 +160,7 @@ def copia_di_riserva(cartella=CARTELLA, oggi=None, tieni=7):
     a = os.path.join(cartella, "backup", "task_copia_%s.db" % (oggi or dt.date.today().isoformat()).replace("-", ""))
     if not os.path.exists(a):
         _copia(p, a)
+        tieni = tieni or max(1, int(ia.config(cartella).get("copie_db", 7)))
         for f in _copie(cartella)[:-tieni]:
             os.remove(f)
 
@@ -157,7 +175,12 @@ def codice(seme):
 
 
 # decisioni: cio' che l'utente ha stabilito. Le scrive solo `decidi`: l'IA le legge e non le cambia
-COLONNE_AGGIUNTE = dict(avanzamento.COLONNE, decisioni="TEXT NOT NULL DEFAULT ''")
+# stato_attuale: poche righe su come stanno le cose adesso; si sostituisce, non si accumula (comando `stato`)
+# padre: codice del contesto da cui e' nato
+COLONNE_AGGIUNTE = dict(avanzamento.COLONNE, decisioni="TEXT NOT NULL DEFAULT ''", padre="TEXT NOT NULL DEFAULT ''",
+                        stato_attuale="TEXT NOT NULL DEFAULT ''", stato_attuale_data="TEXT NOT NULL DEFAULT ''")
+STATO_MAX = 1200
+REGOLE_CHIAVE = "regole_task"            # tabella stato: tipi, fasi e soglie della priorita' (JSON)
 
 
 def _migra(con):
@@ -200,6 +223,99 @@ def leggi_stato(con, chiave, default=""):
 def scrivi_stato(con, chiave, valore):
     con.execute("INSERT INTO stato(chiave,valore) VALUES(?,?) "
                 "ON CONFLICT(chiave) DO UPDATE SET valore=excluded.valore", (chiave, valore))
+
+
+# ---------- regole: tipi di task, fasi, soglie della priorita' ----------
+
+class Conflitto(ValueError):
+    """Qualcun altro ha salvato nel frattempo."""
+
+
+class InUso(ValueError):
+    """Si toglie un tipo o una fase che dei task usano: serve una sostituzione."""
+    def __init__(self, usi):
+        self.usi = usi
+        super().__init__("; ".join(u["testo"] for u in usi) + ". Scegli con che cosa sostituirli.")
+
+
+def regole(con):
+    """Quelle salvate dall'utente, altrimenti le predefinite."""
+    t = leggi_stato(con, REGOLE_CHIAVE)
+    if not t:
+        return avanzamento.REGOLE
+    try:
+        return avanzamento.valida_regole(json.loads(t))
+    except ValueError as e:                        # scritte male da altri: l'app continua con le predefinite
+        logging.warning("regole dei task non valide, uso le predefinite: %s", e)
+        return avanzamento.REGOLE
+
+
+def versione_regole(con):
+    return hashlib.sha1(leggi_stato(con, REGOLE_CHIAVE).encode("utf-8")).hexdigest()[:12]
+
+
+def usi_regole(con):
+    """{tipo: {fase: quanti task}}, compresi i completati."""
+    r, out = regole(con), {}
+    for c in con.execute("SELECT stato,tipo,fase,fase_tipo FROM contesti"):
+        f = avanzamento.fase_di(dict(c), r)
+        t = out.setdefault(c["tipo"], {})
+        t[f] = t.get(f, 0) + 1
+    return out
+
+
+def salva_regole(con, nuove, versione=None, sostituzioni=None):
+    """Un tipo o una fase usati si tolgono solo indicando la sostituzione: {"tipi": {id: id}, "fasi": {tipo: {id: id}}}.
+    I nomi si cambiano liberamente: i task ricordano l'id."""
+    if not con.in_transaction:
+        con.execute("BEGIN IMMEDIATE")             # nessuno cambia i task fra il controllo e la scrittura
+    if versione is not None and versione != versione_regole(con):
+        raise Conflitto("i tipi di task sono stati modificati nel frattempo: ricarica la pagina e ripeti")
+    vecchie, nuove = regole(con), avanzamento.valida_regole(nuove)
+    s = sostituzioni or {}
+    s_tipi, s_fasi = s.get("tipi") or {}, s.get("fasi") or {}
+    tipi = {t["id"]: {f["id"] for f in t["fasi"]} for t in nuove["tipi"]}
+    nomi = {t["id"]: (t["nome"], {f["id"]: f["nome"] for f in t["fasi"]}) for t in vecchie["tipi"]}
+    mancano, da_cambiare = [], []
+    for tipo, fasi in usi_regole(con).items():
+        if tipo not in nomi:
+            continue
+        if tipo not in tipi:
+            if s_tipi.get(tipo) and s_tipi[tipo] not in tipi:
+                raise ValueError("il tipo scelto come sostituzione non esiste")
+            if not s_tipi.get(tipo):
+                n = sum(fasi.values())
+                mancano.append({"tipo": tipo, "fase": "", "quanti": n, "testo": "il tipo «%s» è usato da %d task" % (nomi[tipo][0], n)})
+            else:
+                da_cambiare.append((tipo, None, s_tipi[tipo]))
+            continue
+        for fase, n in fasi.items():
+            if fase == "nessuna" or fase in tipi[tipo]:
+                continue
+            nuova = (s_fasi.get(tipo) or {}).get(fase)
+            if nuova and nuova != "nessuna" and nuova not in tipi[tipo]:
+                raise ValueError("la fase scelta come sostituzione non esiste")
+            if not nuova:
+                mancano.append({"tipo": tipo, "fase": fase, "quanti": n, "testo": "la fase «%s» di «%s» è usata da %d task" % (
+                    nomi[tipo][1].get(fase, fase), nomi[tipo][0], n)})
+            else:
+                da_cambiare.append((tipo, fase, nuova))
+    if mancano:
+        raise InUso(mancano)
+    righe = [dict(c) for c in con.execute("SELECT * FROM contesti")]
+    effettiva = {c["codice"]: avanzamento.fase_di(c, vecchie) for c in righe}
+    for tipo, fase, nuova in da_cambiare:
+        for c in righe:
+            if c["tipo"] != tipo or (fase and effettiva[c["codice"]] != fase):
+                continue
+            if fase:
+                con.execute("UPDATE contesti SET fase=?, fase_tipo=? WHERE codice=?", (nuova, tipo, c["codice"]))
+            else:
+                campi = _cambio_tipo(c, nuova, vecchie, nuove)
+                con.execute("UPDATE contesti SET %s WHERE codice=?" % ",".join(k + "=?" for k in campi),
+                            list(campi.values()) + [c["codice"]])
+    scrivi_stato(con, REGOLE_CHIAVE, json.dumps(nuove, ensure_ascii=False))
+    return nuove
 
 
 def visti(con, rifs):
@@ -277,7 +393,80 @@ def imposta_completato(con, cod, completato, oggi=None):
                              data_completamento=oggi if completato else "")
 
 
-def imposta_fase(con, cod, fase, motivo="", fonte="agente", tipo=None):
+def _cambio_tipo(c, tipo, vecchie, nuove=None):
+    """Colonne da scrivere quando un contesto passa a un altro tipo: la fase resta se c'e' anche li', altrimenti prende
+    quella corrispondente o riparte da capo."""
+    nuove = nuove or vecchie
+    prima = avanzamento.fase_di(c, vecchie)
+    fasi = {f["id"]: f for f in avanzamento.fasi_di(tipo, nuove)}
+    dopo = avanzamento.EQUIVALENTI.get((c["tipo"], tipo), {}).get(prima, prima)
+    dopo = dopo if dopo in fasi else "nessuna"
+    campi = {"tipo": tipo, "fase": dopo, "fase_tipo": tipo}
+    if dopo == "nessuna":
+        campi["fase_manuale"] = 0
+    if dopo != prima:
+        campi["fase_data"] = adesso()
+        campi["fase_motivo"] = ("cambio di tipo, prima %s/%s%s" % (c["tipo"], prima, ": " + c["fase_motivo"]
+                                                                   if c["fase_motivo"] else ""))[:300]
+    era = next((f for f in avanzamento.fasi_di(c["tipo"], vecchie) if f["id"] == prima), None)
+    if era and era["attende_prova"] and dopo in fasi and fasi[dopo]["percento"] == 100 and not c["in_attesa_di"]:
+        campi["in_attesa_di"] = "prova da fare"
+    return campi
+
+
+def imposta_tipo(con, cod, tipo, manuale=True):
+    """manuale=False: lo propone l'IA, che non cambia un tipo scelto dall'utente ne' una fase fissata a mano."""
+    c = contesto(con, cod)
+    if not c:
+        raise KeyError(cod)
+    r = regole(con)
+    if not avanzamento.tipo_di(tipo, r):
+        raise ValueError("tipo non valido: %s (disponibili: %s)" % (tipo, ", ".join(t["id"] for t in r["tipi"])))
+    if not manuale and (c["tipo_manuale"] or c["fase_manuale"] or c["tipo"] == tipo):
+        return c
+    campi = _cambio_tipo(dict(c), tipo, r) if tipo != c["tipo"] else {}
+    return aggiorna_contesto(con, cod, tipo_manuale=int(manuale), **campi)
+
+
+def imposta_padre(con, cod, padre):
+    """padre: codice del contesto da cui e' nato, '' per scollegarlo."""
+    if not contesto(con, cod):
+        raise KeyError(cod)
+    if padre and not contesto(con, padre):
+        raise KeyError(padre)
+    visto, p = set(), padre
+    while p and p not in visto:
+        if p == cod:
+            raise ValueError("un task non può nascere da se stesso o da un suo discendente")
+        visto.add(p)
+        x = contesto(con, p)
+        p = x["padre"] if x else ""
+    return aggiorna_contesto(con, cod, padre=padre)
+
+
+def parenti(con, cod):
+    """-> {"padre": {codice, titolo, stato, percentuale} | None, "figli": [...]}; titolo vuoto = non c'e' piu'."""
+    c, r = contesto(con, cod), regole(con)
+
+    def breve(x):
+        return {"codice": x["codice"], "titolo": x["titolo"], "stato": x["stato"], "percentuale": avanzamento.percentuale(dict(x), r)}
+    p = contesto(con, c["padre"]) if c["padre"] else None
+    return {"padre": breve(p) if p else {"codice": c["padre"], "titolo": "", "stato": "", "percentuale": None} if c["padre"] else None,
+            "figli": [breve(x) for x in con.execute("SELECT * FROM contesti WHERE padre=? ORDER BY creato, id", (cod,))]}
+
+
+def imposta_stato_attuale(con, cod, testo):
+    """Sostituisce il riassunto dello stato attuale."""
+    testo = str(testo).strip()
+    if not testo:
+        raise ValueError("serve il testo dello stato attuale")
+    if len(testo) > STATO_MAX:
+        raise ValueError("lo stato attuale deve essere breve: %d caratteri, massimo %d. I dettagli vanno in una nota"
+                         % (len(testo), STATO_MAX))
+    return aggiorna_contesto(con, cod, stato_attuale=testo, stato_attuale_data=adesso())
+
+
+def imposta_fase(con, cod, fase, motivo="", fonte="agente"):
     """fonte 'manuale' fissa la fase: gli aggiornamenti dell'IA non la cambiano finche' non si passa 'auto'.
     -> (contesto, True se la fase e' stata scritta)"""
     c = contesto(con, cod)
@@ -285,19 +474,16 @@ def imposta_fase(con, cod, fase, motivo="", fonte="agente", tipo=None):
         raise KeyError(cod)
     if fase == "auto":
         return aggiorna_contesto(con, cod, fase_manuale=0), True
-    if fase not in avanzamento.FASI:
-        raise ValueError("fase non valida: %s" % fase)
+    fasi = [f["id"] for f in avanzamento.fasi_di(c["tipo"], regole(con))]
+    if fase != "nessuna" and fase not in fasi:
+        raise ValueError("fase non valida: %s. %s" % (fase, "Fasi del tipo %s: nessuna, %s" % (c["tipo"], ", ".join(fasi))
+                         if fasi else "Il tipo %s non ha fasi: il task è aperto o fatto" % c["tipo"]))
     if fonte not in avanzamento.FONTI:
         raise ValueError("fonte non valida: %s" % fonte)
     if c["fase_manuale"] and fonte != "manuale":
         return c, False
-    campi = {"fase": fase, "fase_motivo": motivo, "fase_fonte": fonte, "fase_data": adesso(),
-             "fase_manuale": int(fonte == "manuale")}
-    if tipo:
-        if tipo not in avanzamento.TIPI:
-            raise ValueError("tipo non valido: %s" % tipo)
-        campi["tipo"] = tipo
-    return aggiorna_contesto(con, cod, **campi), True
+    return aggiorna_contesto(con, cod, fase=fase, fase_motivo=motivo, fase_fonte=fonte, fase_data=adesso(),
+                             fase_manuale=int(fonte == "manuale"), fase_tipo=c["tipo"]), True
 
 
 def imposta_priorita(con, cod, livello):
@@ -309,10 +495,13 @@ def imposta_priorita(con, cod, livello):
 def applica_segnali(con, cod, segnali):
     """Fatti rilevati dall'IA nei messaggi (vedi avanzamento.leggi_segnali)."""
     s = dict(segnali or {})
-    fase, motivo = s.pop("fase", None), s.pop("fase_motivo", "")
+    fase, motivo, tipo = s.pop("fase", None), s.pop("fase_motivo", ""), s.pop("tipo", None)
     if s:
         aggiorna_contesto(con, cod, **s)
-    if fase and fase != contesto(con, cod)["fase"]:
+    if tipo:
+        imposta_tipo(con, cod, tipo, manuale=False)
+    c, r = dict(contesto(con, cod)), regole(con)
+    if fase and fase != avanzamento.fase_di(c, r) and fase in ["nessuna"] + [f["id"] for f in avanzamento.fasi_di(c["tipo"], r)]:
         imposta_fase(con, cod, fase, motivo, "messaggi")
 
 
@@ -347,7 +536,8 @@ def lista(con, stato="aperto", cliente=None, cerca=None):
     if cliente:
         q += " AND lower(c.cliente)=lower(?)"
         par.append(cliente)
-    righe = [avanzamento.arricchisci(r) for r in con.execute(q + " ORDER BY ultima DESC", par)]
+    reg = regole(con)
+    righe = [avanzamento.arricchisci(r, regole=reg) for r in con.execute(q + " ORDER BY ultima DESC", par)]
     if cerca:
         parole = cerca.lower().split()
         righe = [r for r in righe if all(p in testo_ricerca(con, r) for p in parole)]
@@ -456,7 +646,7 @@ def sposta_elemento(con, eid, cod_dest, cartella=CARTELLA):
 
 
 def unisci(con, cod_da, cod_in, cartella=CARTELLA):
-    """Sposta tutti gli elementi di cod_da in cod_in, unisce note e decisioni e cancella cod_da."""
+    """Sposta tutti gli elementi di cod_da in cod_in, unisce note, decisioni, stato attuale e collegamenti e cancella cod_da."""
     a, b = contesto(con, cod_da), contesto(con, cod_in)
     if not a or not b:
         raise KeyError(cod_da if not a else cod_in)
@@ -468,6 +658,16 @@ def unisci(con, cod_da, cod_in, cartella=CARTELLA):
                           "[da %s] %s" % (cod_da, a["note"]))
     if a["decisioni"]:
         aggiorna_contesto(con, cod_in, decisioni="\n".join(x for x in (b["decisioni"], a["decisioni"]) if x))
+    if a["stato_attuale"] and b["stato_attuale"]:
+        aggiungi_nota(con, cod_in, "[da %s] stato attuale del %s: %s" % (cod_da, a["stato_attuale_data"], a["stato_attuale"]))
+    elif a["stato_attuale"]:
+        aggiorna_contesto(con, cod_in, stato_attuale=a["stato_attuale"], stato_attuale_data=a["stato_attuale_data"])
+    con.execute("UPDATE contesti SET padre=? WHERE padre=? AND codice<>?", (cod_in, cod_da, cod_in))
+    if b["padre"] in ("", cod_da):                 # eredita il padre, se non e' lui stesso o un suo discendente
+        aggiorna_contesto(con, cod_in, padre="")
+        with contextlib.suppress(KeyError, ValueError):
+            imposta_padre(con, cod_in, a["padre"])
+    con.execute("UPDATE stat_uso SET codice=? WHERE codice=?", (cod_in, cod_da))
     con.execute("DELETE FROM contesti WHERE id=?", (a["id"],))
     vecchia = os.path.join(cartella, "allegati", cod_da)
     if os.path.isdir(vecchia) and not os.listdir(vecchia):
@@ -492,13 +692,15 @@ def _sposta_file(con, where, par, cod_dest, cartella):
 
 def elimina_vecchi(con, oggi=None, giorni=60, cartella=CARTELLA):
     """Contesti completati da piu' di `giorni` giorni: cancellati con messaggi, foto e istruzioni degli agenti, senza
-    copia (scelta dell'utente: occupavano disco). Le righe del timesheet restano."""
+    copia (scelta dell'utente: occupavano disco). Restano le righe del timesheet e, per le statistiche, date e cliente."""
     oggi = oggi or dt.date.today().isoformat()
     limite = (dt.date.fromisoformat(oggi) - dt.timedelta(days=giorni)).isoformat()
     vecchi = con.execute("SELECT id,codice FROM contesti WHERE stato='completato' AND data_completamento<>'' "
                          "AND data_completamento<?", (limite,)).fetchall()
     con_sessioni = con.execute("SELECT 1 FROM sqlite_master WHERE name='sessioni'").fetchone()
     for c in vecchi:
+        con.execute("INSERT OR REPLACE INTO stat_archivio SELECT codice,cliente,substr(creato,1,10),data_completamento "
+                    "FROM contesti WHERE id=?", (c["id"],))
         con.execute("DELETE FROM contesti WHERE id=?", (c["id"],))
         if con_sessioni:
             con.execute("DELETE FROM sessioni WHERE codice=?", (c["codice"],))

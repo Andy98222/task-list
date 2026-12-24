@@ -7,7 +7,7 @@ mail, blocchi di chat Teams, richieste manuali e risposte degli agenti, con le l
 Cartella: quella di questo file (dentro la radice dei clienti, es. `Clienti\_task-list\`).
 Dati: `task.db` (SQLite) nella cartella indicata da `config.json` → `cartella_dati`, fuori da OneDrive; ogni giorno
 una copia in `backup/` (le ultime 7). Immagini in `allegati/`. **Non modificarlo a mano: usa sempre `python task.py ...`** da questa cartella.
-Pagina: `task.bat` → http://127.0.0.1:8765
+Pagine: `task.bat` → http://127.0.0.1:8765 (Task, Timesheet, Statistiche, Impostazioni; file in `web/`)
 
 ## Comandi
 
@@ -17,13 +17,18 @@ Pagina: `task.bat` → http://127.0.0.1:8765
 | dettaglio: prompt, note, elementi, immagini | `python task.py mostra <rif>` |
 | completare (chiude anche l'agente del contesto) | `python task.py completa <rif> --note "cosa è stato fatto"` |
 | riaprire | `python task.py riapri <rif>` |
-| **registrare la fase conclusa** | `python task.py avanza <rif> --fase analisi\|sviluppo\|test\|quality --motivo "prova" --fonte sap` |
+| **riassunto dello stato attuale** (sostituisce il precedente) | `python task.py stato <rif> "a che punto è, che cosa manca"` |
+| **registrare la fase conclusa** | `python task.py avanza <rif> --fase analisi\|sviluppo\|test\|quality --motivo "prova" --fonte sap` (fasi del suo tipo) |
+| si aspetta la prova di qualcuno / non più | `python task.py avanza <rif> --attesa "Lucia: prova in quality"` / `--attesa ""` |
+| tipi di task e loro fasi | `python task.py tipi` |
+| cambiare il tipo | `python task.py tipo <rif> sviluppo\|analisi\|trasporto\|promemoria` |
+| collegare al task da cui è nato / scollegare | `python task.py nato-da <rif> <padre>` / `... nessuno` |
 | **leggere lo stato in SAP** (sola lettura, senza finestra) | `python task.py verifica <rif>` (`--tutti` per tutti gli aperti) |
 | priorità a mano / di nuovo calcolata | `python task.py priorita <rif> alta\|media\|bassa` / `... auto` |
 | rileggere i testi (scadenza, urgenza, attesa, fase) | `python task.py valuta [<rif>]` |
 | nota datata | `python task.py nota <rif> "testo"` (`--sostituisci` per riscriverla) |
 | **decisione dell'utente** (vale più di prompt e note) | `python task.py decidi <rif> "testo"` (`--sostituisci` se annulla le precedenti) |
-| nuovo contesto a mano | `python task.py aggiungi --task "..." --cliente ClienteA [--prompt "..."]` |
+| nuovo contesto a mano | `python task.py aggiungi --task "..." --cliente ClienteA [--prompt "..."] [--tipo trasporto] [--priorita alta] [--nato-da <rif>]` |
 | aggiungere una richiesta a un contesto | `python task.py aggiungi --a <rif> --testo "..."` (l'IA aggiorna il prompt) |
 | **dispatcher**: richiesta libera, l'IA trova o crea il contesto | `python task.py invia "testo" [--lancia \| --fondo]` |
 | **aprire/riprendere l'agente del contesto** | `python task.py lavora <rif> [--richiesta "..."] [--fondo] [--cliente X] [--agente codex]` |
@@ -49,7 +54,10 @@ ambiguo il comando elenca i candidati: chiedi all'utente quale.
   nel contesto.
 - Richiesta libera ("chiedi a ClienteA di…", "segnami da fare…"): usa `invia "..."`. Con `--lancia` apre anche
   l'agente.
-- **Avanzamento**: percentuale = ultima fase conclusa, solo con una prova.
+- **Stato attuale**: due righe su dove siamo e che cosa manca, con la data. Vale più del prompt e delle note vecchie (le
+  decisioni prevalgono sempre). A fine lavoro riscrivilo con `stato`: sostituisce quello di prima, la storia resta nelle note.
+- **Avanzamento**: percentuale = ultima fase conclusa, solo con una prova. Le fasi dipendono dal **tipo** di task; quelle in
+  uso le dà `tipi`, perché l'utente può cambiarle dalla pagina Impostazioni. Per uno sviluppo, di partenza:
 
   | fase | % | prova |
   |---|---|---|
@@ -59,8 +67,9 @@ ambiguo il comando elenca i candidati: chiedi all'utente quale.
   | test | 85 | prova con esito positivo |
   | quality | 100 | CR rilasciata **e** importata in quality |
 
-  Un lavoro di sola analisi (`--tipo analisi`) va da 0 a 100 quando la risposta è pronta. Se un test fallisce si
-  torna indietro. Se stai lavorando su un contesto, registra la fase con `avanza` appena la concludi, dopo aver
+  Analisi: raccolta 30, analisi 70, consegna 100. Trasporto: rilascio 20, quality 40, prova 60, produzione 80, verifica 100.
+  Promemoria: nessuna percentuale, aperto o fatto. Finché si aspetta la prova di qualcuno il task non arriva al 100%: dillo
+  con `avanza <rif> --attesa "chi e che cosa"`. Se un test fallisce si torna indietro. Se stai lavorando su un contesto, registra la fase con `avanza` appena la concludi, dopo aver
   controllato in SAP. Il 100% non chiude il contesto: lo completa l'utente.
 - "A che punto è X" / "aggiorna l'avanzamento": se hai accesso al SAP del cliente controlla tu in sola lettura e usa
   `avanza`; altrimenti usa `verifica <rif>` (può durare minuti: lancialo in background). Riporta anche i
@@ -81,11 +90,11 @@ ambiguo il comando elenca i candidati: chiedi all'utente quale.
 
 - **Giro automatico** (`aggiorna.py`, attività pianificata Windows `TaskDaMail` ogni 10 minuti, log in
   `aggiorna.log`):
-  - legge le mail nuove di Outlook (con le immagini allegate da 20 KB in su);
+  - legge le mail nuove di Outlook, della casella principale e delle altre in `mail.caselle` (con le immagini allegate da 20 KB in su);
   - legge la posta inviata (`estrai_inviate.ps1`, si spegne con `mail.inviate: false`): aggiorna i contesti
     esistenti, per esempio con chi si aspetta, ma non ne apre di nuovi e non riapre quelli chiusi. Una mail con
     invio programmato conta solo dall'ora in cui parte;
-  - legge le 50 conversazioni Teams più recenti: chat 1:1, di gruppo e di riunione, più i messaggi dei
+  - per l'account di Windows e per gli altri in `teams.account`, legge le 50 conversazioni Teams più recenti: chat 1:1, di gruppo e di riunione, più i messaggi dei
     canali che menzionano l'utente, con le immagini;
   - **sicurezza** (`sicurezza.py`, config `sicurezza`): i link delle mail diventano non cliccabili
     (`hxxps://dominio[.]it`); i **valutatori** configurati giudicano ogni mail e basta che uno la
@@ -107,14 +116,16 @@ ambiguo il comando elenca i candidati: chiedi all'utente quale.
   strumenti elencati in `config.json` → `agenti.<nome>.sola_lettura`.
 - **Teams**: `teams.js` usa Edge headless con il profilo in `%LOCALAPPDATA%\task-mail\profilo-teams` e
   accede con l'SSO dell'account Windows. Se l'accesso chiede un'interazione, una volta sola:
-  `node teams.js login`.
+  `node teams.js login`. Gli altri account (`teams.account`) hanno un profilo ciascuno e vogliono l'accesso una volta:
+  `node teams.js login --account nome@esempio.it`. Un account o una casella che non si legge non ferma gli altri.
 - **Stato dell'agente** (`processi.py`): un contesto con l'agente aperto risulta `al lavoro` (sta rispondendo) o
   `attivo` (aperto, in attesa). Si legge dai processi, non dal database: chiusa la finestra torna `aperto`.
   Completando il contesto (pagina o `completa`) l'agente viene terminato con i suoi server MCP; tunnel e
   bridge del cliente restano accesi. Se `completa` lo lancia l'agente stesso, la chiusura arriva 20 secondi
   dopo la fine della risposta e si annulla con `riapri`. La conversazione resta: `lavora` la riprende.
 - **Pulizia**: a ogni giro i contesti completati da più di 60 giorni (`giorni_archivio`) vengono **eliminati**, con
-  messaggi, foto e istruzioni degli agenti e senza copia. Le ore del timesheet restano.
+  messaggi, foto e istruzioni degli agenti e senza copia. Restano le ore del timesheet e, per le statistiche, codice,
+  cliente e date.
 - **Timesheet** (`timesheet.py`, pagina `/timesheet`): tabella `timesheet` con i campi di CAT2 (`workdate`, `skostl`,
   `lstar`, `posid`, `raufnr`, `awart`, `catshours`, `ltxa1`, `longtext`, `pernr`, ticket) e tabella `ts_commesse`. Config:
   `timesheet` in `config.json`.
@@ -124,8 +135,20 @@ ambiguo il comando elenca i candidati: chiedi all'utente quale.
   - Teams dà la durata della riunione, non la presenza; oltre 4 ore conta solo se l'utente sceglie il cliente.
   - Il cliente di una chiamata si ricava dal titolo della riunione o dalla scelta già fatta per lo stesso titolo;
     altrimenti resta da assegnare. Non inventare clienti né commesse.
+- **Statistiche** (`statistiche.py`, pagina `/statistiche`): per periodo e cliente, tempi di chiusura dei task e token
+  spesi dai loro agenti.
+  - Giorni di chiusura = dall'arrivo del primo messaggio alla spunta "Fatto", in giorni di calendario.
+  - Token nuovi = input + scrittura della cache + output; la cache riletta è mostrata a parte. La media è sui task su cui
+    un agente ha lavorato nel periodo.
+  - I token vengono dalle trascrizioni delle sessioni aperte dalla Task list, copiati a ogni giro in `stat_uso`. Non
+    comprendono il lavoro fatto fuori dalla Task list né l'IA del giro automatico.
 - **Tema della pagina**: predefinito in `config.json` → `utente.tema` (`scuro`, `chiaro`, `sistema`); il menu in alto a
   destra lo cambia solo per quel browser.
+- **Impostazioni** (`impostazioni.py`, pagina `/impostazioni`): tutto ciò che sta in `config.json`, più tipi, fasi e soglie
+  della priorità (nel database) e la frequenza del giro (attività di Windows). Ogni salvataggio lascia la versione
+  precedente in `backup/`. Le modifiche le fa l'utente: un agente non cambia comandi, sicurezza o pianificazione se non
+  gli viene chiesto.
+- **Nome dell'utente**: si ricava dall'email aziendale (`utente.email`); `utente.nome` serve solo per correggerlo.
 - **IA intercambiabile** (`config.json`):
   - `ia` è l'IA del giro automatico: un comando da terminale (claude, codex, gemini, ollama…) oppure
     un endpoint compatibile OpenAI;

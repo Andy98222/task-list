@@ -6,11 +6,17 @@
   python task.py riapri <rif>
   python task.py nota <rif> "testo" [--sostituisci]
   python task.py decidi <rif> "decisione" [--sostituisci]    resta anche quando l'IA riscrive il prompt
-  python task.py avanza <rif> --fase nessuna|analisi|sviluppo|test|quality|auto --motivo "prova" [--fonte sap]
+  python task.py stato <rif> "com'e' la situazione adesso"      sostituisce il precedente; vale piu' di prompt e note vecchie
+  python task.py avanza <rif> --fase <fase>|nessuna|auto --motivo "prova" [--fonte sap] [--attesa "chi deve provare"]
+                                le fasi dipendono dal tipo del task: vedi task.py tipi
+  python task.py tipo <rif> sviluppo|analisi|trasporto|promemoria        cambia il tipo (e le fasi)
+  python task.py tipi                                                    tipi e fasi disponibili
+  python task.py nato-da <rif> <rif padre>|nessuno                       collega il task a quello da cui e' nato
   python task.py verifica <rif> | --tutti            l'agente del cliente legge lo stato in SAP (sola lettura)
   python task.py priorita <rif> alta|media|bassa|auto
   python task.py valuta [<rif>]                       l'IA rilegge i testi: scadenza, urgenza, attesa, fase
-  python task.py aggiungi --task "..." [--cliente X] [--prompt "..."]       nuovo contesto
+  python task.py aggiungi --task "..." [--cliente X] [--prompt "..."] [--tipo T] [--priorita alta|media|bassa]
+                          [--nato-da <rif>]                                 nuovo contesto
   python task.py aggiungi --a <rif> --testo "..." [--senza-ia]             elemento in un contesto esistente
   python task.py sposta <id elemento> <rif contesto> [--da HH:MM] [--senza-ia]     --da: solo i messaggi da quell'ora
   python task.py unisci <rif da> <rif in> [--senza-ia]
@@ -60,9 +66,22 @@ def trova(con, rif, stato="tutti"):
     raise SystemExit("Piu' contesti corrispondono a '%s', indica il codice:\n%s" % (rif, elenco))
 
 
+def _tipo(con, testo):
+    """Nome o id di un tipo -> id; se non esiste elenca quelli disponibili."""
+    tipi = db.regole(con)["tipi"]
+    k = avanzamento.cerca(tipi, testo)
+    if not k:
+        raise SystemExit("Tipo non valido: %s. Disponibili: %s" % (testo, ", ".join(t["id"] for t in tipi)))
+    return k
+
+
+def _percento(p):
+    return "  - " if p is None else "%3d%%" % p
+
+
 def stampa_breve(r, vivi):
-    print("%s  %-5s %3d%%  %s  %-12s %-10s %2d el. %s%s" % (
-        r["codice"], r["priorita"] or "-", r["percentuale"], (r["ultima"] or r["creato"])[:16], r["cliente"][:12],
+    print("%s  %-5s %s  %s  %-12s %-10s %2d el. %s%s" % (
+        r["codice"], r["priorita"] or "-", _percento(r["percentuale"]), (r["ultima"] or r["creato"])[:16], r["cliente"][:12],
         vivi.get(r["codice"], r["stato"]), r["n_elementi"], r["titolo"],
         "  [%s]" % r["priorita_motivo"] if r["priorita_motivo"] else ""))
 
@@ -72,13 +91,23 @@ def stampa_tutto(con, c, cartella):
     print("Codice: %s\ncliente: %s\nstato: %s %s%s\ntitolo: %s" % (
         c["codice"], c["cliente"], c["stato"], c["data_completamento"], "(agente %s)" % vivo if vivo else "",
         c["titolo"]))
-    x = avanzamento.arricchisci(c)
-    print("avanzamento: %d%% (%s, fase conclusa: %s)%s%s%s" % (
-        x["percentuale"], x["tipo"], x["fase"], " - " + x["fase_motivo"] if x["fase_motivo"] else "",
-        " [%s %s]" % (x["fase_fonte"], x["fase_data"]) if x["fase_fonte"] else "",
-        " FISSATA A MANO" if x["fase_manuale"] else ""))
+    x = avanzamento.arricchisci(con.execute("SELECT * FROM contesti WHERE codice=?", (c["codice"],)).fetchone(), regole=db.regole(con))
+    if x["percentuale"] is None:
+        print("avanzamento: %s (%s: aperto o fatto)" % (x["stato"], x["tipo"]))
+    else:
+        print("avanzamento: %d%% (%s, fase conclusa: %s)%s%s%s" % (
+            x["percentuale"], x["tipo"], x["fase"], " - " + x["fase_motivo"] if x["fase_motivo"] else "",
+            " [%s %s]" % (x["fase_fonte"], x["fase_data"]) if x["fase_fonte"] else "",
+            " FISSATA A MANO" if x["fase_manuale"] else ""))
+    if x["in_attesa_di"]:
+        print("in attesa di: %s" % x["in_attesa_di"])
     if x["priorita"]:
         print("priorita': %s%s" % (x["priorita"], " - " + x["priorita_motivo"] if x["priorita_motivo"] else ""))
+    for riga in dispatcher.righe_collegati(db.parenti(con, c["codice"])):
+        print(riga[0].lower() + riga[1:])
+    print("\n--- STATO ATTUALE%s ---\n%s" % (
+        " (%s; vale piu' di prompt e note precedenti)" % c["stato_attuale_data"] if c["stato_attuale"] else "",
+        c["stato_attuale"] or '(non scritto: task.py stato %s "...")' % c["codice"]))
     if c["decisioni"]:
         print("\n--- DECISIONI (valgono piu' di prompt e note) ---\n%s" % c["decisioni"])
     print("\n--- PROMPT ---\n%s" % (c["prompt"] or "(assente)"))
@@ -124,11 +153,22 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
     p.add_argument("--sostituisci", action="store_true", help="cancella le decisioni precedenti")
     p = sub.add_parser("avanza")
     p.add_argument("rif")
-    p.add_argument("--fase", required=True, choices=list(avanzamento.FASI) + ["auto"])
-    p.add_argument("--motivo", default="")
+    p.add_argument("--fase", help="fase conclusa, secondo il tipo del task (vedi: tipi); oppure nessuna, auto")
+    p.add_argument("--motivo", default="", help="la prova che la fase e' conclusa")
+    p.add_argument("--attesa", metavar="CHI", help='chi deve ancora provare o rispondere: finche\' c\'e\' il task non arriva al 100%%; "" = nessuno')
     p.add_argument("--fonte", default="agente", choices=avanzamento.FONTI,
                    help="manuale = decisa dall'utente: l'IA non la cambia finche' non si passa --fase auto")
-    p.add_argument("--tipo", choices=avanzamento.TIPI)
+    p.add_argument("--tipo", help="cambia anche il tipo del task")
+    p = sub.add_parser("stato", help="riassunto dello stato attuale: sostituisce il precedente")
+    p.add_argument("rif")
+    p.add_argument("testo", help="poche righe: com'e' la situazione adesso e che cosa resta da fare")
+    p = sub.add_parser("tipo", help="cambia il tipo del task, quindi le sue fasi")
+    p.add_argument("rif")
+    p.add_argument("tipo", help="sviluppo, analisi, trasporto, promemoria o un altro tipo configurato")
+    sub.add_parser("tipi", help="elenca tipi e fasi")
+    p = sub.add_parser("nato-da", help="collega un task a quello da cui e' nato")
+    p.add_argument("rif")
+    p.add_argument("padre", help="codice o parole del task padre; nessuno = scollega")
     p = sub.add_parser("verifica")
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("rif", nargs="?")
@@ -145,6 +185,9 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
     p.add_argument("--prompt", default="")
     p.add_argument("--oggetto", default="")
     p.add_argument("--mittente", default="")
+    p.add_argument("--tipo", help="tipo del nuovo task (predefinito: sviluppo)")
+    p.add_argument("--priorita", choices=avanzamento.LIVELLI)
+    p.add_argument("--nato-da", metavar="RIF", help="task padre")
     p.add_argument("--senza-ia", action="store_true")
     p = sub.add_parser("sposta")
     p.add_argument("elemento", type=int)
@@ -204,7 +247,7 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
             if esito:
                 print("Agente chiuso." if esito == "chiuso" else
                       "Questa sessione si chiude da sola circa %d secondi dopo la fine della risposta "
-                      "(per annullare: task.py riapri %s)." % (processi.ATTESA_S, c["codice"]))
+                      "(per annullare: task.py riapri %s)." % (processi.attesa(cartella) or 0, c["codice"]))
         elif args.cmd == "riapri":
             c = trova(con, args.rif)
             db.imposta_completato(con, c["codice"], False)
@@ -221,16 +264,55 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
             print("Decisioni di %s:\n%s" % (c["codice"], c["decisioni"]))
         elif args.cmd == "avanza":
             c = trova(con, args.rif)
-            if args.fase not in ("auto", "nessuna") and not args.motivo:
+            if args.fase is None and args.attesa is None and not args.tipo:
+                raise SystemExit("serve --fase, --attesa o --tipo")
+            if args.fase not in (None, "auto", "nessuna") and not args.motivo:
                 raise SystemExit("serve --motivo: la prova che la fase e' conclusa")
-            r, scritta = db.imposta_fase(con, c["codice"], args.fase, args.motivo, args.fonte, args.tipo)
-            r = avanzamento.arricchisci(r)
-            print("%s: %d%% (fase conclusa: %s)" % (r["codice"], r["percentuale"], r["fase"]) if scritta else
+            r, scritta = db.contesto(con, c["codice"]), True
+            if args.tipo:
+                r = db.imposta_tipo(con, c["codice"], _tipo(con, args.tipo))
+            if args.attesa is not None:
+                r = db.aggiorna_contesto(con, c["codice"], in_attesa_di=" ".join(args.attesa.split())[:200])
+            if args.fase is not None:
+                fase = avanzamento.cerca(avanzamento.fasi_di(r["tipo"], db.regole(con)), args.fase) or args.fase
+                try:
+                    r, scritta = db.imposta_fase(con, c["codice"], fase, args.motivo, args.fonte)
+                except ValueError as e:
+                    raise SystemExit(str(e))
+            r = avanzamento.arricchisci(r, regole=db.regole(con))
+            print("%s: %s (fase conclusa: %s)%s" % (r["codice"], _percento(r["percentuale"]).strip(), r["fase"],
+                                                   ", in attesa di " + r["in_attesa_di"] if r["in_attesa_di"] else "") if scritta else
                   "Non cambiata: la fase di %s e' fissata a mano su %s (per sbloccarla: --fase auto)"
                   % (r["codice"], r["fase"]))
+        elif args.cmd == "stato":
+            c = trova(con, args.rif)
+            try:
+                c = db.imposta_stato_attuale(con, c["codice"], args.testo)
+            except ValueError as e:
+                raise SystemExit(str(e))
+            print("Stato attuale di %s (%s):\n%s" % (c["codice"], c["stato_attuale_data"], c["stato_attuale"]))
+        elif args.cmd == "tipo":
+            c = trova(con, args.rif)
+            r = avanzamento.arricchisci(db.imposta_tipo(con, c["codice"], _tipo(con, args.tipo)), regole=db.regole(con))
+            print("%s: tipo %s, %s" % (r["codice"], r["tipo"], "aperto o fatto" if r["percentuale"] is None else
+                                       "%d%% (fase conclusa: %s)" % (r["percentuale"], r["fase"])))
+        elif args.cmd == "tipi":
+            for t in db.regole(con)["tipi"]:
+                print("%s (%s)%s" % (t["id"], t["nome"], "" if t["fasi"] else ": senza fasi, aperto o fatto"))
+                for f in t["fasi"]:
+                    print("  %-12s %3d%%  %s%s" % (f["id"], f["percento"], f["prova"] or f["nome"],
+                                                   " [attende la prova di qualcuno]" if f["attende_prova"] else ""))
+        elif args.cmd == "nato-da":
+            c = trova(con, args.rif)
+            p = None if args.padre.strip().lower() == "nessuno" else trova(con, args.padre)
+            try:
+                db.imposta_padre(con, c["codice"], p["codice"] if p else "")
+            except ValueError as e:
+                raise SystemExit(str(e))
+            print("%s nato da %s: %s" % (c["codice"], p["codice"], p["titolo"]) if p else "%s scollegato" % c["codice"])
         elif args.cmd == "priorita":
             c = trova(con, args.rif)
-            r = avanzamento.arricchisci(db.imposta_priorita(con, c["codice"], args.livello))
+            r = avanzamento.arricchisci(db.imposta_priorita(con, c["codice"], args.livello), regole=db.regole(con))
             print("%s: priorita' %s (%s)" % (r["codice"], r["priorita"] or "-", r["priorita_motivo"] or "calcolata"))
         elif args.cmd == "valuta":
             sel = [trova(con, args.rif)] if args.rif else db.lista(con, "aperto")
@@ -238,11 +320,16 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
                 raggruppa.valuta(con, sel[i:i + 12], ia.config(cartella), cartella=cartella)
             print("Valutati %d contesti: vedi task.py lista" % len(sel))
         elif args.cmd == "verifica":
-            da_verificare = [trova(con, args.rif)] if args.rif else sorted(db.lista(con, "aperto"), key=avanzamento.chiave)
+            reg = db.regole(con)
+            da_verificare = [trova(con, args.rif)] if args.rif else sorted(
+                (r for r in db.lista(con, "aperto") if avanzamento.fasi_di(r["tipo"], reg)), key=avanzamento.chiave)
         elif args.cmd == "aggiungi":
             el = {"fonte": "manuale", "rif": "manuale-" + uuid.uuid4().hex, "data": db.adesso(),
                   "mittente": args.mittente or ia.utente_di(cartella)["nome"], "oggetto": args.oggetto or (args.task or args.testo)[:120],
                   "testo": args.testo or args.prompt or args.task or ""}
+            if args.a and (args.tipo or args.priorita or args.nato_da):
+                raise SystemExit("--tipo, --priorita e --nato-da valgono per un contesto nuovo; per uno esistente usa i "
+                                 "comandi tipo, priorita e nato-da")
             if args.a:
                 c = trova(con, args.a)
                 db.aggiungi_elemento(con, c["codice"], el, cartella)
@@ -254,8 +341,16 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
             else:
                 if not args.task:
                     raise SystemExit("serve --task (nuovo contesto) oppure --a <rif> (contesto esistente)")
+                tipo = _tipo(con, args.tipo) if args.tipo else ""
+                padre = trova(con, args.nato_da)["codice"] if args.nato_da else ""
                 c = db.nuovo_contesto(con, el["rif"], args.cliente, args.task[:300], args.prompt or args.task)
                 db.aggiungi_elemento(con, c["codice"], el, cartella)
+                if tipo:
+                    db.imposta_tipo(con, c["codice"], tipo)
+                if args.priorita:
+                    db.imposta_priorita(con, c["codice"], args.priorita)
+                if padre:
+                    db.imposta_padre(con, c["codice"], padre)
                 print("Aggiunto %s: %s" % (c["codice"], c["titolo"]))
         elif args.cmd == "sposta":
             c = trova(con, args.rif)
@@ -352,7 +447,7 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
             righe = db.lista(con, "tutti")
             cols = ["codice", "cliente", "titolo", "stato", "data_completamento", "creato", "ultima",
                     "priorita", "priorita_motivo", "percentuale", "fase", "fase_motivo", "scadenza",
-                    "n_elementi", "n_allegati", "decisioni", "note", "prompt"]
+                    "n_elementi", "n_allegati", "decisioni", "note", "prompt", "tipo", "padre", "stato_attuale", "stato_attuale_data"]
             with open(args.out, "w", encoding="utf-8-sig", newline="") as f:
                 w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
                 w.writeheader()
