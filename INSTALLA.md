@@ -26,6 +26,17 @@ se non lo sa, fermati e fagli chiedere a IT o al referente privacy.
    (ogni 10 minuti, solo a utente collegato).
 8. **Verifica finale.** Ripeti `python installa.py controlla`, poi riepiloga cosa è attivo e cosa no.
 
+## Installazione con SlopperSetup.exe
+
+Senza agente: doppio clic su `SlopperSetup.exe` e si risponde alle domande nel terminale; Invio accetta la risposta proposta.
+Chiede quale IA e quale modello usare (predefinito Claude), trova la casella in Outlook, propone di installare i programmi che
+mancano e fa la prima lettura. L'app va in `%LOCALAPPDATA%\Programs\Slopper`. Non richiede diritti di amministratore, tranne
+quelli che potrebbero chiedere i programmi mancanti. Il file non ha firma digitale: Windows può avvisare.
+
+Se Slopper c'è già, l'exe lo aggiorna oppure crea un'installazione separata («Slopper 2») con archivio, porta e giro propri.
+
+Per creare l'exe: `pwsh -File crea_exe.ps1 -Exe C:\percorso\SlopperSetup.exe`. Contiene solo il programma, mai dati.
+
 ## Problemi frequenti
 
 | Sintomo in `aggiorna.log` | Rimedio |

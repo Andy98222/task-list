@@ -16,7 +16,8 @@ all'assistente a usarla.
   apre contesti nuovi, e una mail con invio programmato conta solo da quando parte.
 - **Raggruppa.** Ogni lavoro è un **contesto**: cliente, titolo e un prompt che riassume tutto e si aggiorna a
   ogni elemento nuovo (mail, blocco di chat, richiesta tua, risposta di un agente). Se arriva qualcosa su un
-  contesto chiuso, si riapre. Gli screenshot di mail e chat vengono salvati e collegati.
+  contesto chiuso, si riapre. Screenshot e file ricevuti (PDF, Word,
+  Excel e altri tipi scelti nelle Impostazioni) vengono salvati e collegati; firme, loghi e avvisi legali si tolgono.
 - **Dice da cosa partire.** La lista è ordinata per **priorità**, calcolata da scadenza, urgenza e risposte attese
   che l'IA ricava da mail, Teams e prompt: le scadenze salgono da sole e ogni valore ha il suo motivo.
 - **Mostra a che punto è.** Ogni sviluppo ha una **percentuale** legata all'ultima fase conclusa: analisi 25,
@@ -24,7 +25,7 @@ all'assistente a usarla.
   `python task.py verifica`, che fa leggere lo stato in SAP senza modificare nulla. Priorità e fase si possono
   fissare a mano dalla pagina.
 - **Filtra prima dell'IA.** Domini ammessi e parole bloccate (per esempio `password*`) si applicano nel codice: ciò che non passa non
-  arriva all'IA né all'archivio. I link di mail e chat diventano non cliccabili e i messaggi sospetti finiscono in quarantena.
+  arriva all'IA né all'archivio. Programmi, script e file con macro non si salvano mai. I link di mail e chat diventano non cliccabili e i messaggi sospetti finiscono in quarantena.
 - **Smista (dispatcher).** «Apri agente» su un contesto apre una scheda di Windows Terminal nella cartella del
   cliente con l'agente IA: la prima volta una sessione nuova, poi sempre la stessa, quindi ricorda tutto.
   L'agente legge il contesto da Slopper, sceglie il sistema SAP dal `.mcp.json` della cartella e alla fine
@@ -74,6 +75,23 @@ o per i clienti con un nome diverso, si usa la sezione `clienti` di `config.json
 
 ## Installazione
 
+### Con SlopperSetup.exe
+
+Un solo file, da terminale: propone una risposta per ogni domanda e Invio la accetta. Chiede quale IA e quale modello usare
+(predefinito Claude), trova la casella in Outlook, propone di installare i programmi che mancano, fa la prima lettura e crea il
+collegamento sul desktop. Installa in `%LOCALAPPDATA%\Programs\Slopper`. Se Slopper c'è già, lo aggiorna senza toccare dati e
+impostazioni, oppure crea un'installazione separata con archivio, porta e giro propri.
+
+L'exe si crea da questa cartella con strumenti già presenti in Windows e contiene solo il programma:
+
+```
+pwsh -File crea_exe.ps1 -Exe C:\percorso\SlopperSetup.exe
+```
+
+Non ha firma digitale, quindi Windows può avvisare. Le stesse domande si hanno senza exe con `python wizard.py`.
+
+### Dal repository
+
 Il modo più semplice: clona il repository, apri il tuo agente IA nella cartella e digli «leggi INSTALLA.md e guidami
 nell'installazione». A mano:
 
@@ -104,6 +122,7 @@ Test: `python -m unittest discover -s tests` (non toccano Outlook, Teams, SAP n�
 | Cosa | Come |
 |---|---|
 | vedere i contesti, prompt, elementi e foto | pagina (`slopper.bat`) o `python task.py lista` / `mostra <rif>` |
+| recuperare i file dei messaggi che mancano in un contesto | `python task.py rileggi <rif>` |
 | leggere subito mail e Teams | «Aggiorna ora» nella pagina (lo stesso giro che parte ogni 10 minuti) |
 | aprire o riprendere l'agente di un contesto | «Apri agente» nella pagina, o `python task.py lavora <rif> [--richiesta "..."]` |
 | far lavorare l'agente senza finestra | `python task.py lavora <rif> --fondo` (la risposta finisce nel contesto) |
@@ -159,7 +178,7 @@ in una cartella sincronizzata, come OneDrive, rischia blocchi e conflitti. Ogni 
 
 Il resto è nella cartella dell'app ed è escluso da git (`.gitignore`): `config.json`,
 `accessi.json`, `allegati\`, `sessioni\`, `archivio\`, `aggiorna.log`. Il profilo Edge di Teams (cookie di
-sessione) sta in `%LOCALAPPDATA%\task-mail\profilo-teams`, fuori dalle cartelle sincronizzate. I testi di mail e
+sessione) sta in `%LOCALAPPDATA%\task-mail\profilo-teams` (nella cartella dati, per le installazioni aggiuntive), fuori dalle cartelle sincronizzate. I testi di mail e
 chat vengono inviati all'IA configurata in `ia`: scegline una ammessa per quei dati.
 
 Slopper legge mail e chat con il tuo utente e ne passa il testo all'IA: verifica che la tua azienda lo consenta, anche per i dati dei clienti.
@@ -176,6 +195,7 @@ lettura, salvo tua richiesta esplicita.
 | `aggiorna.py` | giro automatico: mail + Teams → IA → contesti; eliminazione dei vecchi |
 | `estrai_mail.ps1`, `estrai_inviate.ps1`, `teams.js` | lettura di Outlook (COM), posta inviata compresa, e Teams (Edge headless, API chat) |
 | `fonti.py`, `filtri.py` | interfaccia delle fonti; domini ammessi e parole bloccate |
+| `attachments.py`, `firme.py` | tipi di file ammessi e rilettura; pulizia delle firme |
 | `raggruppa.py`, `prompt_assegna.md`, `prompt_contesto.md` | assegnazione ai contesti e riscrittura del prompt |
 | `avanzamento.py`, `prompt_segnali.md`, `prompt_valuta.md` | percentuale e priorità dei contesti |
 | `sicurezza.py`, `prompt_sicurezza.md` | link disattivati e quarantena delle mail sospette |
@@ -191,6 +211,7 @@ lettura, salvo tua richiesta esplicita.
 | `dispatcher.py` | apertura degli agenti nelle cartelle dei clienti, memoria degli accessi |
 | `task.py` | riga di comando |
 | `server.py`, `slopper.bat` | server locale delle pagine |
-| `installa.py`, `INSTALLA.md` | installazione guidata e copia per un collega |
+| `wizard.py`, `crea_exe.ps1`, `prepara.ps1` | installazione da terminale e creazione di SlopperSetup.exe |
+| `installa.py`, `INSTALLA.md` | installazione guidata da un agente e copia per un collega |
 | `skill/SKILL.md` | skill di Claude Code |
 | `docs/DESIGN.md`, `docs/DESIGN_v3_avanzamento.md` | scelte di progetto |

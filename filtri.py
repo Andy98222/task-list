@@ -10,6 +10,7 @@ all'IA, non va in task.db e non va in quarantena. Restano il suo identificativo 
   password, Password123, passwords. In una chat si toglie il singolo messaggio, il resto passa.
 """
 import collections
+import os
 import re
 import unicodedata
 
@@ -39,6 +40,27 @@ def parola_bloccata(testo, regole):
     return next((p for p, r in regole if r.search(t)), "")
 
 
+def regole_parole(cfg):
+    return compila((cfg.get("sicurezza") or {}).get("parole_bloccate", PAROLE_BLOCCATE))
+
+
+def file_ammessi(percorsi, regole):
+    """Senza i file con una parola bloccata nel nome: del contenuto non si sa nulla, il nome basta."""
+    return [p for p in percorsi if not parola_bloccata(re.sub(r"[\W_]+", " ", os.path.basename(p)), regole)]
+
+
+def _senza_file_bloccati(e, regole, conta):
+    tenuti = file_ammessi(e.get("allegati") or [], regole)
+    tolti = len(e.get("allegati") or []) - len(tenuti)
+    if not tolti:
+        return e
+    conta["nome di file"] += tolti
+    pulito = dict(e, allegati=tenuti)
+    if e.get("messaggi"):
+        pulito["messaggi"] = [dict(m, allegati=file_ammessi(m.get("allegati") or [], regole)) for m in e["messaggi"]]
+    return pulito
+
+
 def _domini(cfg):
     return [d.strip().lower() for d in (cfg.get("sicurezza") or {}).get("domini_ammessi", DOMINI_AMMESSI)]
 
@@ -62,7 +84,7 @@ def _dominio_escluso(indirizzi, domini, miei):
 def filtra(elementi, cfg):
     """-> (puliti, bloccati, conteggio per motivo). Gli elementi ricevuti non vengono modificati."""
     domini, miei = _domini(cfg), set(ia.indirizzi(cfg))
-    regole = compila((cfg.get("sicurezza") or {}).get("parole_bloccate", PAROLE_BLOCCATE))
+    regole = regole_parole(cfg)
     puliti, bloccati, conta = [], [], collections.Counter()
 
     def motivo(indirizzi, testo, mio=False):
@@ -86,13 +108,13 @@ def filtra(elementi, cfg):
         if m:
             conta[m] += 1
         (bloccati if m else puliti).append(e)
-    return puliti, bloccati, conta
+    return [_senza_file_bloccati(e, regole, conta) for e in puliti], bloccati, conta
 
 
 def nascondi_titoli(chiamate, cfg):
     """Chiamate e riunioni servono al timesheet: restano con le loro ore, ma senza il titolo che contiene una parola bloccata.
     Il titolo nuovo e' diverso per ognuna, perche' a titolo uguale il timesheet riusa il cliente scelto."""
-    regole = compila((cfg.get("sicurezza") or {}).get("parole_bloccate", PAROLE_BLOCCATE))
+    regole = regole_parole(cfg)
     return [dict(c, titolo="Titolo nascosto dai filtri (%s)" % c["inizio"]) if parola_bloccata(c.get("titolo"), regole) else c for c in chiamate]
 
 

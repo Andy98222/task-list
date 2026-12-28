@@ -41,6 +41,8 @@ import os
 import sys
 import uuid
 
+import aggiorna
+import attachments
 import avanzamento
 import db
 import dispatcher
@@ -117,7 +119,7 @@ def stampa_tutto(con, c, cartella):
     for e in db.elementi(con, c["codice"]):
         print("[%d] %s %-7s %s | %s" % (e["id"], e["data"], e["fonte"], e["mittente"], e["oggetto"]))
         for a in e["allegati"]:
-            print("      immagine: %s" % os.path.join(cartella, a["file"]))
+            print("      allegato: %s" % os.path.join(cartella, a["file"]))
 
 
 def _rigenera(con, cod, elementi_nuovi, cfg, cartella):
@@ -127,6 +129,23 @@ def _rigenera(con, cod, elementi_nuovi, cfg, cartella):
     db.aggiorna_contesto(con, cod, prompt=t["prompt"], titolo=t["titolo"] or c["titolo"],
                          cliente=c["cliente"] or t["cliente"])
     db.applica_segnali(con, cod, t.get("segnali"))
+
+
+def _rileggi(con, c, cartella):
+    cfg = ia.config(cartella)
+    with aggiorna._turno(cartella, 60) as mio:       # Teams usa un solo profilo: non insieme al giro
+        if not mio:
+            raise SystemExit("un giro e' in corso: riprova fra poco")
+        nuovi = attachments.reread(con, c["codice"], cfg, cartella)
+    if not nuovi:
+        print("Nessun file nuovo per %s" % c["codice"])
+        return
+    con.commit()                                     # i file restano anche se l'IA non risponde
+    for e, nomi in nuovi:
+        print("Elemento %d: %s" % (e["id"], ", ".join(nomi)))
+    ids = {e["id"] for e, _ in nuovi}
+    _rigenera(con, c["codice"], [e for e in db.elementi(con, c["codice"]) if e["id"] in ids], cfg, cartella)
+    print("Prompt aggiornato.")
 
 
 def _organizza(args, cartella, dbpath):
@@ -173,6 +192,7 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
     p.add_argument("--cliente")
     p.add_argument("--cerca")
     sub.add_parser("mostra").add_argument("rif")
+    sub.add_parser("rileggi", help="riscarica i file dei messaggi del task che mancano").add_argument("rif")
     p = sub.add_parser("completa")
     p.add_argument("rif")
     p.add_argument("--note")
@@ -280,6 +300,8 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
             print("(%d contesti)" % len(sel))
         elif args.cmd == "mostra":
             stampa_tutto(con, trova(con, args.rif), cartella)
+        elif args.cmd == "rileggi":
+            _rileggi(con, trova(con, args.rif), cartella)
         elif args.cmd == "completa":
             c = trova(con, args.rif)
             db.imposta_completato(con, c["codice"], True, oggi)

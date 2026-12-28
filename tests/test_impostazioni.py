@@ -201,7 +201,7 @@ class TestPiuAccount(Base):
     def giro_piu(self, mail_di, teams_di=None, inviate_di=None, nuovi=1):
         self.m, self.t, self.i = [], [], []
 
-        def m(cartella, da, tmp, kb, cartelle=(), casella=""):
+        def m(cartella, da, tmp, kb, cartelle=(), casella="", togli_firme=True, file=None):
             self.m.append((casella, da, list(cartelle)))
             r = mail_di.get(casella, [])
             if isinstance(r, Exception):
@@ -215,7 +215,7 @@ class TestPiuAccount(Base):
                 raise r
             return "2026-12-21T12:00:0%d" % len(self.t), [dict(x) for x in r], []
 
-        def i(cartella, da, casella="", miei=()):
+        def i(cartella, da, casella="", miei=(), togli_firme=True, file=None):
             self.i.append((casella, list(miei)))
             return (inviate_di or {}).get(casella, [])
         self.ia = IAFinta([("nuovo", "k%d" % n) for n in range(nuovi)])
@@ -253,7 +253,7 @@ class TestPiuAccount(Base):
         self.assertEqual(self.giro_piu({}, {"": [c], "due@example.org": [c]})["nuovi"], 1)
 
     def test_una_sola_casella_come_prima(self):
-        def rigida(cartella, da, tmp, kb, cartelle, casella):
+        def rigida(cartella, da, tmp, kb, cartelle, casella, togli_firme, file):
             self.assertEqual((cartelle, casella), ([], ""))
             return [mail(1, "x")]
         giro_finto(self.dir, CFG, estrai_m=rigida, estrai_t=lambda *a: ("2026-12-21T12:00:00", [], []),

@@ -20,12 +20,16 @@ CARTELLA = os.path.dirname(os.path.abspath(__file__))
 SKILLS = os.path.join(os.path.expanduser("~"), ".claude", "skills")
 # Elenco di cio' che si copia, non di cio' che si esclude: un file nuovo con dati personali resta fuori da solo.
 PROGRAMMA = ("*.py", "*.ps1", "teams.js", "prompt_*.md", "AGENTI.md", "INSTALLA.md", "slopper.bat", "config.esempio.json", ".gitignore", "web/*", "skill/SKILL.md")
-NON_COPIARE = ("migra_v1.py",)
+NON_COPIARE = ("migra_v1.py", "crea_exe.ps1", "prepara.ps1")      # gli ultimi due servono solo a creare SlopperSetup.exe
 GIORNI_INDIETRO = 7
 
 
-def crea_pacchetto(destinazione, origine=CARTELLA):
-    if os.path.exists(destinazione):
+def is_email(testo):
+    return bool(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", testo or ""))
+
+
+def crea_pacchetto(destinazione, origine=CARTELLA, aggiorna=False):
+    if os.path.exists(destinazione) and not aggiorna:
         raise ValueError("%s esiste già: indica una cartella nuova" % destinazione)
     copiati = []
     for modello in PROGRAMMA:
@@ -38,9 +42,10 @@ def crea_pacchetto(destinazione, origine=CARTELLA):
     return copiati
 
 
-def configura(email, clienti, cartella=CARTELLA, skills=SKILLS):
-    """-> cosa ha fatto, una riga per file. Cio' che esiste gia' resta com'e'."""
-    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email or ""):
+def configura(email, clienti, cartella=CARTELLA, skills=SKILLS, personalizza=None, giorni=GIORNI_INDIETRO):
+    """-> cosa ha fatto, una riga per file. Cio' che esiste gia' resta com'e'.
+    skills None = la skill non si installa; personalizza(cfg) cambia la configurazione prima che sia scritta."""
+    if not is_email(email):
         raise ValueError("email non valida: %s" % email)
     if not os.path.isdir(clienti):
         raise ValueError("la cartella dei clienti non esiste: %s" % clienti)
@@ -53,11 +58,15 @@ def configura(email, clienti, cartella=CARTELLA, skills=SKILLS):
         oggi = dt.date.today()
         cfg["utente"]["email"] = email
         cfg["clienti_radice"] = clienti
-        cfg["mail"]["inizio"] = (oggi - dt.timedelta(days=GIORNI_INDIETRO)).isoformat() + "T00:00:00"
+        cfg["mail"]["inizio"] = (oggi - dt.timedelta(days=giorni)).isoformat() + "T00:00:00"
         cfg["timesheet"]["dal"] = oggi.isoformat()
+        if personalizza:
+            personalizza(cfg)
         with open(destinazione, "w", encoding="utf-8") as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
-        fatto.append("config.json: creato, legge le mail degli ultimi %d giorni" % GIORNI_INDIETRO)
+        fatto.append("config.json: creato, legge le mail degli ultimi %d giorni" % giorni)
+    if skills is None:
+        return fatto
     skill = os.path.join(skills, "task-mail", "SKILL.md")
     if os.path.exists(skill):
         fatto.append("skill task-mail: c'era già, non modificata")
@@ -101,7 +110,7 @@ def _presente(cosa, cfg, cartella=CARTELLA):
     if cosa == "accesso_teams":
         return os.path.isdir(os.path.join(dati, "profilo-teams"))
     if cosa == "pianificazione":
-        return subprocess.run(["schtasks", "/query", "/tn", "TaskDaMail"], capture_output=True).returncode == 0
+        return subprocess.run(["schtasks", "/query", "/tn", "TaskDaMail" + ("-" + cfg["istanza"] if cfg.get("istanza") else "")], capture_output=True).returncode == 0
     return bool(shutil.which(cosa))
 
 

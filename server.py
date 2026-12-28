@@ -16,6 +16,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import aggiorna
+import attachments
 import avanzamento
 import db
 import dispatcher
@@ -92,9 +93,11 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
         return dict(s, in_corso=s["in_corso"] or bool(avviato and avviato[-1].poll() is None))
 
     class H(BaseHTTPRequestHandler):
-        def _invia(self, codice, b, tipo):
+        def _invia(self, codice, b, tipo, scarica=False):
             self.send_response(codice)
             self.send_header("Content-Type", tipo)
+            if scarica:
+                self.send_header("Content-Disposition", "attachment")
             self.send_header("Content-Length", str(len(b)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -197,7 +200,7 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
                     if not p.startswith(radice_all + os.sep) or not os.path.isfile(p):
                         return self._json(404, {"errore": "file non trovato"})
                     with open(p, "rb") as f:
-                        return self._invia(200, f.read(), mimetypes.guess_type(p)[0] or "application/octet-stream")
+                        return self._invia(200, f.read(), mimetypes.guess_type(p)[0] or "application/octet-stream", not attachments.opens_in_browser(p))
                 self._json(404, {"errore": "non trovato"})
             except Exception as e:
                 self._json(500, {"errore": str(e)})
@@ -431,8 +434,9 @@ def _server_aggiornato():
 
 
 def _porte_da_fermare(cartella=CARTELLA):
-    """Quella in uso, quella dell'ultimo avvio (se la porta e' appena cambiata) e la predefinita."""
-    porte = {porta(cartella), PORTA}
+    """Quella in uso, quella dell'ultimo avvio (se la porta e' appena cambiata) e la predefinita, che pero' in una
+    seconda installazione e' del server della prima."""
+    porte = {porta(cartella)} | (set() if ia.config(cartella).get("istanza") else {PORTA})
     with db.apri(db.percorso(cartella)) as con:
         ultima = db.leggi_stato(con, "server_porta")
     return sorted(porte | ({int(ultima)} if ultima.isdigit() else set()))

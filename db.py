@@ -587,17 +587,31 @@ def aggiungi_elemento(con, cod, el, cartella=CARTELLA):
         (c["id"], el["fonte"], el["rif"], el["data"], el.get("mittente", ""), el.get("oggetto", ""),
          el.get("testo", ""), el.get("link", "")))
     eid = cur.lastrowid
-    dest = os.path.join(cartella, "allegati", cod)
-    for src in el.get("allegati") or []:
-        if not os.path.exists(src):
+    aggiungi_file(con, cod, eid, el.get("allegati") or [], cartella)
+    return eid
+
+
+def aggiungi_file(con, cod, eid, sorgenti, cartella=CARTELLA):
+    """Sposta i file in allegati/<codice>/ e li lega all'elemento; quelli che ha gia' (stesso nome e misura) si saltano. -> nomi aggiunti"""
+    def firma(nome, percorso):
+        return re.sub(r"^\d+_", "", nome), os.path.getsize(percorso)
+    ci_sono = {firma(r["nome"], p) for r in con.execute("SELECT nome,file FROM allegati WHERE elemento_id=?", (eid,)).fetchall()
+               if os.path.exists(p := os.path.join(cartella, r["file"]))}
+    dest, aggiunti = os.path.join(cartella, "allegati", cod), []
+    for src in sorgenti:
+        if not os.path.exists(src) or firma(os.path.basename(src), src) in ci_sono:
             continue
         os.makedirs(dest, exist_ok=True)
         nome = os.path.basename(src)
-        finale = os.path.join(dest, "%d_%s" % (eid, nome))
+        finale, n = os.path.join(dest, "%d_%s" % (eid, nome)), 1
+        while os.path.exists(finale):
+            n += 1
+            finale = os.path.join(dest, "%d_%d_%s" % (eid, n, nome))
         shutil.move(src, finale)
         con.execute("INSERT INTO allegati(elemento_id,file,nome) VALUES(?,?,?)",
                     (eid, os.path.relpath(finale, cartella).replace("\\", "/"), nome))
-    return eid
+        aggiunti.append(nome)
+    return aggiunti
 
 
 def precedenti(con, rif, quanti=3, testo_max=500):
@@ -610,7 +624,7 @@ def precedenti(con, rif, quanti=3, testo_max=500):
 
 def stacca_messaggi(con, eid, da):
     """Divide una chat gia' archiviata: i messaggi dall'ora `da` (HH:MM o GG/MM HH:MM) in poi diventano un elemento
-    nuovo nello stesso contesto. Le immagini seguono i segnaposto [immagine] se i conti tornano. -> id nuovo."""
+    nuovo nello stesso contesto. Immagini e file seguono i segnaposto [immagine] e [file: nome] se i conti tornano. -> id nuovo."""
     e = con.execute("SELECT * FROM elementi WHERE id=?", (eid,)).fetchone()
     if not e:
         raise KeyError(eid)
@@ -629,8 +643,9 @@ def stacca_messaggi(con, eid, da):
          e["mittente"], e["oggetto"], dopo, e["link"])).lastrowid
     con.execute("UPDATE elementi SET testo=? WHERE id=?", (prima, eid))
     foto = [r["id"] for r in con.execute("SELECT id FROM allegati WHERE elemento_id=? ORDER BY id", (eid,))]
-    if len(foto) == e["testo"].count("[immagine]"):
-        for a in foto[prima.count("[immagine]"):]:
+    segni = re.compile(r"\[immagine\]|\[file: ")             # nel testo, nello stesso ordine degli allegati
+    if len(foto) == len(segni.findall(e["testo"])):
+        for a in foto[len(segni.findall(prima)):]:
             con.execute("UPDATE allegati SET elemento_id=? WHERE id=?", (nuovo, a))
     return nuovo
 

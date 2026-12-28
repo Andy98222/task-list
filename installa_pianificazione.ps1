@@ -1,5 +1,5 @@
 # Crea/aggiorna l'attivita' pianificata "TaskDaMail": aggiorna.py ogni -Minuti minuti, solo con utente collegato
-param([ValidateRange(2, 1440)][int]$Minuti = 10)
+param([ValidateRange(2, 1440)][int]$Minuti = 10, [ValidatePattern('^TaskDaMail(-\w+)?$')][string]$Nome = 'TaskDaMail')
 $ErrorActionPreference = 'Stop'
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $py = Join-Path $env:LOCALAPPDATA 'Python\bin\pythonw.exe'
@@ -12,6 +12,6 @@ $imp = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvail
     -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 $chi = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
 
-Register-ScheduledTask -TaskName 'TaskDaMail' -Action $azione -Trigger $trigger -Settings $imp `
+Register-ScheduledTask -TaskName $Nome -Action $azione -Trigger $trigger -Settings $imp `
     -Principal $chi -Description 'Slopper: mail Outlook e Teams raggruppati per contesto' -Force | Out-Null
-Get-ScheduledTask TaskDaMail | Select-Object TaskName, State
+Get-ScheduledTask $Nome | Select-Object TaskName, State

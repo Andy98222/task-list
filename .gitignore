@@ -12,6 +12,7 @@ backup/
 *.xlsx
 giro.lock
 node_modules/
+dist/
 __pycache__/
 task.db
 task.db-*

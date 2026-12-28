@@ -5,9 +5,13 @@ param(
     [int]$MinKB = 20,                      # sotto questa dimensione sono loghi/firme: si saltano
     [string]$Me = '',                      # email dell'utente se Outlook non la restituisce
     [string]$Cartelle = '',                # altre cartelle oltre alla posta in arrivo: Posta in arrivo/Progetti|Archivio
-    [string]$Casella = ''                  # indirizzo di un'altra casella aperta in Outlook (vuoto = la principale)
+    [string]$Casella = '',                 # indirizzo di un'altra casella aperta in Outlook (vuoto = la principale)
+    [string]$Tipi = 'png|jpg|jpeg|gif|bmp|webp',   # estensioni da salvare
+    [int]$MaxMB = 20,
+    [string]$Id = ''                       # rilegge solo questa mail
 )
 $estImg = @('.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp')
+$estOk = @($Tipi.ToLower() -split '\|' | ForEach-Object { '.' + $_ })
 $ErrorActionPreference = 'Stop'
 
 # cartella predefinita (6 = arrivo, 5 = inviata) della casella principale, o di quella con l'indirizzo dato
@@ -56,7 +60,7 @@ foreach ($percorso in ($Cartelle -split '\|' | Where-Object { $_.Trim() })) {
     } catch { Write-Output "cartella non trovata: $($percorso.Trim())" }     # le altre si leggono lo stesso
 }
 $viste = @{}
-$items = @(foreach ($c in $daLeggere) { $c.Items.Restrict($filtro) })
+$items = if ($Id) { @($ns.GetItemFromID($Id)) } else { @(foreach ($c in $daLeggere) { $c.Items.Restrict($filtro) }) }
 
 $res = [System.Collections.Generic.List[object]]::new()
 foreach ($m in $items) {
@@ -68,24 +72,31 @@ foreach ($m in $items) {
         $from = Get-SmtpMittente $m
         # le mail con mittente l'utente in posta in arrivo sono promemoria/inoltri a se stesso: si tengono
         $corpo = [string]$m.Body
-        if ($corpo.Length -gt 3000) { $corpo = $corpo.Substring(0, 3000) }
+        if ($corpo.Length -gt 30000) { $corpo = $corpo.Substring(0, 30000) }     # le firme e il taglio finale li fa fonti.py
         $files = @()
+        $cid = @()
+        $html = ''
         if ($Allegati -and $m.Attachments.Count -gt 0) {
             $dir = Join-Path $Allegati ([guid]::NewGuid().ToString('N').Substring(0, 12))
             $k = 0
             foreach ($a in $m.Attachments) {
                 try {
                     $ext = [IO.Path]::GetExtension([string]$a.FileName).ToLower()
-                    if ($estImg -notcontains $ext -or $a.Size -lt ($MinKB * 1024)) { continue }
+                    if ($estOk -notcontains $ext -or $a.Size -gt ($MaxMB * 1MB)) { continue }
+                    if ($estImg -contains $ext -and $a.Size -lt ($MinKB * 1024)) { continue }
                     New-Item -ItemType Directory -Force $dir | Out-Null
                     $k++
                     $nome = ($k.ToString() + '_' + ([string]$a.FileName -replace '[^\w.\-]', '_'))
                     $dest = Join-Path $dir $nome
                     $a.SaveAsFile($dest)
                     $files += $dest
+                    $c = ''                 # Content-ID: dice dove sta l'immagine nel corpo HTML
+                    try { $c = [string]$a.PropertyAccessor.GetProperty('http://schemas.microsoft.com/mapi/proptag/0x3712001F') } catch {}
+                    $cid += $c
                 } catch {}
             }
         }
+        if ($cid | Where-Object { $_ }) { try { $html = [string]$m.HTMLBody } catch {} }
         $res.Add([ordered]@{
             id             = $m.EntryID
             data_mail      = $m.ReceivedTime.ToString('yyyy-MM-dd HH:mm')
@@ -95,6 +106,8 @@ foreach ($m in $items) {
             oggetto        = [string]$m.Subject
             corpo          = $corpo
             allegati       = @($files)
+            cid            = @($cid)
+            html           = $html
         })
     } catch {}
 }

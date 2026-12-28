@@ -80,6 +80,7 @@
   .fonte.teams { background: var(--viola-f); color: var(--viola); } .fonte.mail-inviata { background: var(--ok-f); color: var(--ok); }
   .fonte.mail { background: var(--cielo-f); color: var(--cielo); }
   .el { border-left: 3px solid var(--bordo); padding: 4px 10px; margin: 8px 0; font-size: 13px; } .el .testa { color: var(--tenue); overflow-wrap: anywhere; }
+  .thumbs .file { display: inline-block; margin: 4px 6px 0 0; padding: 4px 10px; border: 1px solid var(--bordo); border-radius: 8px; }
   .thumbs img { max-height: 90px; margin: 4px 6px 0 0; border: 1px solid var(--bordo); border-radius: 8px; }
   #quar { background: var(--avv-f); border: 1px solid var(--avv-b); border-radius: 14px; padding: 10px 16px; }
   #quar > summary { color: var(--avv); font-weight: 600; } #quar .el { border-left-color: var(--avv-b); }
@@ -237,7 +238,7 @@ function htmlDettaglio(d) {
       <div class="testa"><span class="fonte ${esc(e.fonte)}">${esc(e.fonte)}</span> #${e.id} ${esc(e.data)} · ${esc(e.mittente)} · ${esc(e.oggetto)}
         ${e.link ? ` · <a href="${esc(e.link)}" target="_blank" rel="noopener">apri</a>` : ""}</div>
       ${e.testo ? richiudibile(d.codice, "e" + e.id, "testo", `<pre>${esc(e.testo)}</pre>`) : ""}
-      ${e.allegati.length ? `<div class="thumbs">${e.allegati.map(a => `<a href="/${esc(a.file)}" target="_blank"><img src="/${esc(a.file)}" alt="${esc(a.nome)}"></a>`).join("")}</div>` : ""}
+      ${e.allegati.length ? `<div class="thumbs">${e.allegati.map(a => `<a href="/${esc(a.file)}" target="_blank">${/\.(png|jpe?g|gif|bmp|webp)$/i.test(a.nome) ? `<img src="/${esc(a.file)}" alt="${esc(a.nome)}">` : `<span class="file">${esc(a.nome.replace(/^\d+_/, ""))}</span>`}</a>`).join("")}</div>` : ""}
     </div>`).join("");
   return `<div class="azioni"><button class="btn primo" data-lavora="${cod}">Apri agente</button>
       <input data-rich="${cod}" value="${esc(richieste[d.codice])}" placeholder="richiesta per l'agente (facoltativa)" aria-label="Richiesta per l'agente">
@@ -256,7 +257,7 @@ function htmlDettaglio(d) {
       <label>Nato dal task (codice)<input data-testo="padre" data-cod="${cod}" list="codici" value="${esc(d.padre)}" placeholder="nessuno"></label></div>`)}
     ${richiudibile(d.codice, "prompt", "Prompt", `<pre>${esc(det.prompt || "(nessun prompt)")}</pre>`)}
     ${richiudibile(d.codice, "note", "Note" + (d.note ? ` <span class="nota">ultima: ${esc(ultimaNota(d).slice(0, 90))}</span>` : ""), `<textarea data-testo="note" data-cod="${cod}" rows="10" aria-label="Note" placeholder="note…">${esc(d.note)}</textarea>`)}
-    ${richiudibile(d.codice, "fonti", `Messaggi e immagini <span class="nota">${d.n_elementi}${d.n_allegati ? ` · ${d.n_allegati} img` : ""}</span>`, elenco || '<div class="nota">nessuno</div>')}`;
+    ${richiudibile(d.codice, "fonti", `Messaggi e allegati <span class="nota">${d.n_elementi}${d.n_allegati ? ` · ${d.n_allegati} all.` : ""}</span>`, elenco || '<div class="nota">nessuno</div>')}`;
 }
 
 async function caricaDettaglio(cod) {
@@ -293,7 +294,7 @@ function disegna() {
       <td class="pri">${htmlPriorita(d)}</td>
       <td class="av">${htmlAvanzamento(d)}</td>
       <td class="data">${esc(d.ultima || d.creato)}</td>
-      <td class="nota el-n">${d.n_elementi}${d.n_allegati ? ` · ${d.n_allegati} img` : ""}</td>
+      <td class="nota el-n">${d.n_elementi}${d.n_allegati ? ` · ${d.n_allegati} all.` : ""}</td>
       <td class="st" data-st="${cod}">${htmlAgente(d)}</td>
       <td class="chk"><input type="checkbox" data-cod="${cod}" aria-label="Fatto: ${esc(d.titolo)}" title="Fatto" ${d.stato === "completato" ? "checked" : ""}></td>
       <td class="fine">${esc(d.data_completamento)}</td>

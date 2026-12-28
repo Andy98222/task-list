@@ -18,6 +18,7 @@ import threading
 import time
 
 import assenze
+import attachments
 import db
 import filtri
 import fonti
@@ -144,8 +145,16 @@ def _voci(cfg):
            True, "giro", gruppo="Mail"),
         _v("mail/margine_inviate_ore", "prelievo", "intero", "Margine sulla posta inviata", "Quanto tornare indietro rispetto all'ultimo giro: "
            "Outlook può mostrare in ritardo una mail inviata. I doppioni si saltano.", 2, "giro", gruppo="Mail", min=0, max=72, unita="ore"),
+        _v("mail/togli_firme", "prelievo", "si_no", "Togli le firme", "Contatti, loghi, banner e avvisi legali sotto il nome del mittente non entrano nei task. "
+           "Gli screenshot restano.", True, "giro", gruppo="Mail"),
         _v("mail/immagini_min_kb", "prelievo", "intero", "Dimensione minima delle immagini", "Sotto questa misura sono loghi e firme e si saltano.",
            20, "giro", gruppo="Mail", min=0, max=10000, unita="KB"),
+        _v("allegati/tipi", "prelievo", "elenco", "Tipi di file da salvare", "Estensioni degli allegati di mail e chat, una per riga. Togline una per non "
+           "salvare più quel tipo. Programmi, script, pagine web e file con macro non sono mai ammessi. Le immagini incollate in Teams si salvano sempre.",
+           list(attachments.DEFAULT_TYPES), "giro", gruppo="File", regola=r"(?!(?:%s)$)[a-z0-9]{1,8}" % "|".join(attachments.FORBIDDEN),
+           errore="serve un'estensione ammessa, senza punto"),
+        _v("allegati/max_mb", "prelievo", "intero", "Dimensione massima di un file", "I file più grandi non si salvano.", attachments.MAX_MB, "giro",
+           gruppo="File", min=1, max=100, unita="MB"),
         _v("mail/inizio", "prelievo", "data_ora", "Primo giro: leggi le mail da", "Conta solo al primo giro in assoluto; poi si riparte dall'ultima "
            "mail letta.", "2026-11-23T00:00:00", "giro", gruppo="Mail"),
         _metodo("teams", "Come leggere Teams", "Per ora c'è solo Teams aperto in un Edge nascosto, con il tuo accesso.", "Teams"),
@@ -717,12 +726,22 @@ def minuti_di(durata):
     return n or None
 
 
-def leggi_pianificazione(esegui=subprocess.run):
+def nome_attivita(cartella=CARTELLA):
+    """Ogni installazione ha la sua attivita' pianificata: la seconda non deve sostituire quella della prima."""
+    try:
+        with open(os.path.join(cartella, "config.json"), encoding="utf-8") as f:
+            istanza = json.load(f).get("istanza")
+    except (OSError, ValueError):
+        istanza = ""
+    return ATTIVITA + ("-" + istanza if istanza else "")
+
+
+def leggi_pianificazione(esegui=subprocess.run, cartella=CARTELLA):
     """Com'e' davvero l'attivita' in Windows. -> {minuti, stato, ultimo, prossimo}; minuti None se non c'e'."""
     ps = ("$ErrorActionPreference='Stop'; $t=Get-ScheduledTask -TaskName '%s'; $i=$t | Get-ScheduledTaskInfo; "
           "$f={param($d) if($d){$d.ToString('yyyy-MM-dd HH:mm')}else{''}}; "
           "@{stato=[string]$t.State; intervallo=[string]$t.Triggers[0].Repetition.Interval; ultimo=(& $f $i.LastRunTime); "
-          "prossimo=(& $f $i.NextRunTime)} | ConvertTo-Json -Compress" % ATTIVITA)
+          "prossimo=(& $f $i.NextRunTime)} | ConvertTo-Json -Compress" % nome_attivita(cartella))
     r = esegui(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=60, creationflags=NO_WINDOW)
     if r.returncode:
         return {"minuti": None, "stato": "non trovata", "ultimo": "", "prossimo": ""}
@@ -734,6 +753,6 @@ def imposta_pianificazione(minuti, cartella=CARTELLA, esegui=subprocess.run):
     if isinstance(minuti, bool) or not isinstance(minuti, int) or not 2 <= minuti <= 1440:
         raise ValueError("serve un numero intero di minuti fra 2 e 1440")
     r = esegui(["pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(cartella, "installa_pianificazione.ps1"),
-                "-Minuti", str(minuti)], capture_output=True, text=True, timeout=120, creationflags=NO_WINDOW)
+                "-Nome", nome_attivita(cartella), "-Minuti", str(minuti)], capture_output=True, text=True, timeout=120, creationflags=NO_WINDOW)
     if r.returncode:
         raise RuntimeError("attività pianificata non aggiornata: " + (r.stderr or r.stdout)[-300:])

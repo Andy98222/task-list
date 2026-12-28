@@ -4,7 +4,7 @@ Slopper è la lista personale dei lavori dell'utente, organizzata per **contesti
 (CR, bug, sviluppo, analisi) di un cliente. Ha un **prompt** che si aggiorna da solo e degli **elementi**:
 mail, blocchi di chat Teams, richieste manuali e risposte degli agenti, con le loro immagini.
 
-Cartella: quella di questo file (dentro la radice dei clienti, es. `Clienti\_slopper\`).
+Cartella: quella di questo file.
 Dati: `task.db` (SQLite) nella cartella indicata da `config.json` → `cartella_dati`, fuori da OneDrive; ogni giorno
 una copia in `backup/` (le ultime 7). Immagini in `allegati/`. **Non modificarlo a mano: usa sempre `python task.py ...`** da questa cartella.
 Pagine: `slopper.bat` → http://127.0.0.1:8765 (Task, Timesheet, Statistiche, Impostazioni; file in `web/`)
@@ -14,7 +14,8 @@ Pagine: `slopper.bat` → http://127.0.0.1:8765 (Task, Timesheet, Statistiche, I
 | Cosa | Comando |
 |---|---|
 | contesti aperti | `python task.py lista` (`--stato attivo\|completato\|tutti`, `--cliente ClienteA`, `--cerca "testo"`) |
-| dettaglio: prompt, note, elementi, immagini | `python task.py mostra <rif>` |
+| dettaglio: prompt, note, elementi, allegati | `python task.py mostra <rif>` |
+| riscaricare i file dei messaggi che mancano (anche dopo aver ammesso un tipo nuovo) | `python task.py rileggi <rif>` |
 | completare (chiude anche l'agente del contesto) | `python task.py completa <rif> --note "cosa è stato fatto"` |
 | riaprire | `python task.py riapri <rif>` |
 | **riassunto dello stato attuale** (sostituisce il precedente) | `python task.py stato <rif> "a che punto è, che cosa manca"` |
@@ -97,18 +98,20 @@ Installare, riparare o dare l'app a un collega: `INSTALLA.md`.
   - legge dalle **fonti** (`fonti.py`): il giro conosce solo l'interfaccia `MessageSource` (`fetch_since`), una fonte per casella e
     account. Il metodo si sceglie con `mail.metodo` (oggi solo `outlook`) e `teams.metodo` (oggi solo `browser`), anche dalla pagina
     Impostazioni. Per un metodo nuovo, per esempio un'API: una classe registrata in `METHODS`, il resto non cambia;
-  - legge le mail nuove di Outlook, della casella principale e delle altre in `mail.caselle` (con le immagini allegate da 20 KB in su);
+  - toglie dalle mail le **firme** (`firme.py`, solo codice, `mail.togli_firme`): contatti, avvisi legali, loghi e banner sotto il nome
+    di ogni mittente; gli screenshot restano. Nel dubbio non toglie nulla;
+  - legge le mail nuove di Outlook, della casella principale e delle altre in `mail.caselle` (con immagini da 20 KB in su e file dei tipi in `allegati.tipi`);
   - legge la posta inviata (`estrai_inviate.ps1`, si spegne con `mail.inviate: false`): aggiorna i contesti
     esistenti, per esempio con chi si aspetta, ma non ne apre di nuovi e non riapre quelli chiusi. Una mail con
     invio programmato conta solo dall'ora in cui parte;
   - per l'account di Windows e per gli altri in `teams.account`, legge le 50 conversazioni Teams più recenti: chat 1:1, di gruppo e di riunione, più i messaggi dei
-    canali che menzionano l'utente, con le immagini;
+    canali che menzionano l'utente, con immagini e file; nel testo restano `[file: nome]` o `[file non salvato: nome]`;
   - **filtri** (`filtri.py`, config `sicurezza`, pagina Impostazioni): solo codice, prima di qualunque IA e dell'archivio.
     `domini_ammessi` (`*` = tutti, predefinito) vale per mittente delle mail, tutti i destinatari delle inviate e mittente dei
     messaggi Teams (l'indirizzo si chiede a Teams solo se c'è un elenco; se non si riesce il giro di Teams riprova dopo);
     un indirizzo sconosciuto non è ammesso. `parole_bloccate` (`password*`, `passwd*`, `pwd*`) scarta la mail o il singolo
     messaggio di chat. Ciò che è bloccato non si conserva e non si recupera: nel log restano solo i conteggi. Le riunioni
-    con una parola bloccata nel titolo restano nel timesheet col titolo nascosto. Non controlla immagini, richieste scritte a mano e risposte degli agenti;
+    con una parola bloccata nel titolo restano nel timesheet col titolo nascosto. Controlla il nome dei file, non il contenuto. Non controlla immagini, richieste scritte a mano e risposte degli agenti;
   - **sicurezza** (`sicurezza.py`, config `sicurezza`): i link di mail e chat Teams diventano non cliccabili
     (`hxxps://dominio[.]it`); i **valutatori** configurati giudicano ogni mail e basta che uno la
     segnali perché vada in **quarantena**: non arriva all'IA né agli agenti, le immagini sono eliminate,

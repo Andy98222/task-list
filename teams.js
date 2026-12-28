@@ -12,8 +12,11 @@ const path = require('path');
 const os = require('os');
 const fs = require('fs');
 let NOME_UTENTE = 'io';
+let CARTELLA_DATI = path.join(process.env.LOCALAPPDATA || os.homedir(), 'task-mail');    // fuori da OneDrive: cookie di sessione
 try {
-  const u = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8')).utente || {};
+  const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8'));
+  if (cfg.istanza && cfg.cartella_dati) CARTELLA_DATI = cfg.cartella_dati.replace(/%(\w+)%/g, (t, n) => process.env[n] || t);
+  const u = cfg.utente || {};
   const daEmail = String(u.email || '').split('@')[0].replace(/\d+/g, '').split(/[._-]+/).filter(Boolean)   // come ia.nome_da_email
     .map((p) => p[0].toUpperCase() + p.slice(1).toLowerCase()).join(' ');
   NOME_UTENTE = u.nome || daEmail || NOME_UTENTE;
@@ -29,7 +32,7 @@ try { ({ chromium } = require('playwright-core')); } catch {
 }
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : d; };
 const ACCOUNT = String(arg('--account', '') || '').toLowerCase();
-const PROFILO = path.join(process.env.LOCALAPPDATA || os.homedir(), 'task-mail',    // fuori da OneDrive: cookie di sessione
+const PROFILO = path.join(CARTELLA_DATI,
   'profilo-teams' + (ACCOUNT ? '-' + ACCOUNT.replace(/[^a-z0-9.@-]/g, '_') : ''));
 const URL_TEAMS = 'https://teams.microsoft.com/v2/' + (ACCOUNT ? '?login_hint=' + encodeURIComponent(ACCOUNT) : '');
 const pad = (x) => String(x).padStart(2, '0');
@@ -113,15 +116,42 @@ async function emailDi(ctx, mt, mris) {
 }
 const mriDi = (m) => (String(m.from || '').match(/[^/]+$/) || [''])[0];
 
+function fileDi(m) {
+  try {
+    return JSON.parse((m.properties || {}).files || '[]').map((f) => ({
+      nome: String(f.fileName || f.title || 'file').replace(/[\[\]\r\n]/g, ' ').trim(), url: String((f.fileInfo || {}).fileUrl || f.objectUrl || ''),
+    }));
+  } catch { return []; }
+}
+
+// I file delle chat stanno in SharePoint/OneDrive di chi li manda: si leggono con l'accesso dell'utente. null = non ammesso o non leggibile
+async function scaricaFile(ctx, file, tipi, maxByte) {
+  try {
+    const u = new URL(file.url);
+    if (u.protocol !== 'https:' || !u.hostname.endsWith('.sharepoint.com')) return null;
+    if (!tipi.has(path.extname(file.nome).slice(1).toLowerCase())) return null;
+    u.searchParams.set('download', '1');
+    const testa = await ctx.request.head(u.href);
+    if (parseInt(testa.headers()['content-length'] || '0', 10) > maxByte) return null;
+    const r = await ctx.request.get(u.href);
+    if (!r.ok() || /text\/html/.test(r.headers()['content-type'] || '')) return null;      // pagina di accesso o di errore
+    const byte = await r.body();
+    return byte.length <= maxByte ? byte : null;
+  } catch { return null; }
+}
+
 async function leggi(soloChiamate = false) {
   const da = new Date(arg('--da'));
   if (isNaN(da)) throw new Error('--da mancante o non valida');
   const out = arg('--out');
   const dirAll = arg('--allegati', '');
+  const tipiFile = new Set(arg('--tipi', '').split(',').filter(Boolean));
+  const maxByte = parseInt(arg('--max-mb', '20'), 10) * 1024 * 1024;
+  const soloChat = arg('--chat', '');                      // rilettura: solo questa chat, fino al messaggio --ultimo
   const max = parseInt(arg('--max', '50'), 10);
   const riunioni = !process.argv.includes('--no-riunioni');
 
-  const fino = new Date();
+  const fino = soloChat ? new Date(parseInt(arg('--ultimo'), 10)) : new Date();
   const { ctx, page } = await sessione(true);
   const conEmail = !soloChiamate && process.argv.includes('--email');
   let auth = null; let base = null; let mt = null;
@@ -151,7 +181,8 @@ async function leggi(soloChiamate = false) {
   const me = 'orgid:' + String((await get(`${base}/users/ME/properties`)).skypeName || '').replace(/^orgid:/, '');
   const mri = '8:' + me;
 
-  const conv = (await get(`${base}/users/ME/conversations?view=msnp24Equivalent&pageSize=${max}`)).conversations || [];
+  const conv = soloChat ? [{ id: soloChat, threadProperties: { threadType: 'chat' }, lastMessage: { originalarrivaltime: fino } }]
+    : (await get(`${base}/users/ME/conversations?view=msnp24Equivalent&pageSize=${max}`)).conversations || [];
   const tipi = new Set(['chat', 'space'].concat(riunioni ? ['meeting'] : []));
   const scelte = conv.slice(0, max).filter((c) => {
     const tp = (c.threadProperties || {}).threadType;
@@ -163,7 +194,7 @@ async function leggi(soloChiamate = false) {
   const daCercare = new Set();
   const elementi = [];
   const chiamate = [];
-  try { chiamate.push(...await registroChiamate(get, base, da, me)); } catch (e) { console.error('registro chiamate non letto: ' + e.message); }
+  if (!soloChat) try { chiamate.push(...await registroChiamate(get, base, da, me)); } catch (e) { console.error('registro chiamate non letto: ' + e.message); }
   const riunioniDi = (c, mm) => mm.filter(FINITA).map((m) => chiamataDaEvento(c, m, me)).filter(Boolean);
   if (soloChiamate) {
     const lista = scelte.filter((c) => c.threadProperties.threadType !== 'space');
@@ -220,6 +251,17 @@ async function leggi(soloChiamate = false) {
           allegati.push(f);
           msg.allegati.push(f);
         } catch { /* immagine non scaricabile: si va avanti */ }
+      }
+      for (const file of fileDi(m)) {
+        const byte = await scaricaFile(ctx, file, tipiFile, maxByte);
+        msg.testo += byte ? ` [file: ${file.nome}]` : ` [file non salvato: ${file.nome}]`;
+        if (!byte) continue;
+        const dir = path.join(dirAll, 'teams_' + Date.now().toString(36) + '_' + elementi.length);
+        fs.mkdirSync(dir, { recursive: true });
+        const f = path.join(dir, `${++k}_${file.nome.replace(/[^\p{L}\p{N}_.-]/gu, '_').slice(-120)}`);
+        fs.writeFileSync(f, byte);
+        allegati.push(f);
+        msg.allegati.push(f);
       }
     }
     const ultimo = tenuti[tenuti.length - 1];

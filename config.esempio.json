@@ -216,7 +216,27 @@
     "attivo": true,
     "inizio": "",
     "immagini_min_kb": 20,
+    "togli_firme": true,
     "inviate": true
+  },
+  "allegati": {
+    "tipi": [
+      "png",
+      "jpg",
+      "jpeg",
+      "gif",
+      "bmp",
+      "webp",
+      "pdf",
+      "docx",
+      "xlsx",
+      "pptx",
+      "csv",
+      "txt",
+      "json",
+      "xml"
+    ],
+    "max_mb": 20
   },
   "teams": {
     "metodo": "browser",

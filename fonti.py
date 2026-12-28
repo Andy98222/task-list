@@ -14,7 +14,9 @@ import tempfile
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
+import attachments
 import filtri
+import firme
 import ia
 
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -62,13 +64,18 @@ def check_reading(reading):
 
 # ---------- Outlook installato e Teams nel browser: script esterni ----------
 
-def estrai_mail(cartella, da, tmp, min_kb, cartelle=(), casella=""):
+TESTO_MAX = 3000
+
+
+def estrai_mail(cartella, da, tmp, min_kb, cartelle=(), casella="", togli_firme=True, file=None, solo_id=""):
+    """file: (tipi ammessi, MB massimi), None = solo immagini. solo_id: rilegge quella mail e basta."""
     out = os.path.join(tmp, "mail.json")
     r = subprocess.run(
         ["pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(cartella, "estrai_mail.ps1"),
          "-Da", da, "-Out", out, "-Allegati", os.path.join(tmp, "mail"), "-MinKB", str(min_kb),
          "-Me", ia.utente_di(cartella)["email"]] + (["-Cartelle", "|".join(cartelle)] if cartelle else [])
-        + (["-Casella", casella] if casella else []),
+        + (["-Casella", casella] if casella else []) + (["-Tipi", "|".join(file[0]) or "-", "-MaxMB", str(file[1])] if file else [])
+        + (["-Id", solo_id] if solo_id else []),
         capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
     if r.returncode != 0:
         raise RuntimeError("estrazione mail fallita: " + (r.stderr or r.stdout)[-500:])
@@ -77,9 +84,12 @@ def estrai_mail(cartella, da, tmp, min_kb, cartelle=(), casella=""):
             logging.warning("Outlook%s: %s", " " + casella if casella else "", riga)
     with open(out, encoding="utf-8-sig") as f:
         mail = json.load(f) or []
+    if togli_firme:                               # prima del taglio: lo spazio va al messaggio, non alla firma
+        mail = [dict(m, corpo=firme.pulisci(m.get("corpo") or "", m["mittente"]),
+                     allegati=firme.senza_firma(m.get("allegati") or [], m.get("cid") or [], m.get("html"), m["mittente"])) for m in mail]
     return [{"fonte": "mail", "rif": m["id"], "data": m["data_mail"], "data_iso": m["data_iso"],
              "mittente": m["mittente"], "email": m.get("mittente_email", ""), "oggetto": m["oggetto"],
-             "testo": m.get("corpo") or "", "link": "", "allegati": m.get("allegati") or []} for m in mail]
+             "testo": (m.get("corpo") or "")[:TESTO_MAX], "link": "", "allegati": m.get("allegati") or []} for m in mail]
 
 
 def senza_citazione(testo):
@@ -88,7 +98,7 @@ def senza_citazione(testo):
     return (testo[:m.start()].strip() if m else "") or testo
 
 
-def estrai_inviate(cartella, da, casella="", miei=()):
+def estrai_inviate(cartella, da, casella="", miei=(), togli_firme=True):
     fd, out = tempfile.mkstemp(suffix=".json")
     os.close(fd)
     try:
@@ -102,9 +112,11 @@ def estrai_inviate(cartella, da, casella="", miei=()):
             mail = json.load(f) or []
     finally:
         os.remove(out)
+    if togli_firme:
+        mail = [dict(m, corpo=firme.pulisci(m["corpo"] or "", m["mittente"])) for m in mail]
     return [{"fonte": "mail-inviata", "rif": m["id"], "data": m["data_iso"][:16].replace("T", " "),
              "data_iso": m["data_iso"], "mittente": "%s a %s" % (m["mittente"], m["a"]), "email": "",
-             "destinatari": m.get("destinatari") or [], "oggetto": m["oggetto"], "testo": senza_citazione(m["corpo"] or "")[:3000], "link": "",
+             "destinatari": m.get("destinatari") or [], "oggetto": m["oggetto"], "testo": senza_citazione(m["corpo"] or "")[:TESTO_MAX], "link": "",
              "allegati": []} for m in mail]
 
 
@@ -117,6 +129,10 @@ def estrai_teams(cartella, da, tmp, cfg_t, account=""):
         cmd.append("--no-riunioni")
     if cfg_t.get("con_email"):
         cmd.append("--email")
+    if cfg_t.get("tipi"):
+        cmd += ["--tipi", ",".join(cfg_t["tipi"]), "--max-mb", str(cfg_t["max_mb"])]
+    if cfg_t.get("chat"):                         # rilettura di una sola chat, fino al messaggio indicato
+        cmd += ["--chat", cfg_t["chat"], "--ultimo", cfg_t["ultimo"]]
     if account:
         cmd += ["--account", account]
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=600,
@@ -146,10 +162,12 @@ class OutlookInboxSource(MessageSource):
         m = cfg["mail"]
         self.cartella, self.name, self.required = cartella, name, not name
         self.min_kb = m.get("immagini_min_kb", 20)
+        self.strip_signatures = m.get("togli_firme", True)
+        self.files = (attachments.allowed_types(cfg), attachments.max_mb(cfg))
         self.folders = _cartelle_di(m.get("cartelle") or [], name, mailboxes(cfg)[1:])
 
     def fetch_since(self, since, tmp):
-        mail = estrai_mail(self.cartella, since, tmp, self.min_kb, self.folders, self.name)
+        mail = estrai_mail(self.cartella, since, tmp, self.min_kb, self.folders, self.name, self.strip_signatures, self.files)
         # la casella serve a riconoscere la stessa mail arrivata a due indirizzi
         return Reading([dict(e, casella=self.name) for e in mail], max((e["data_iso"] for e in mail), default=""))
 
@@ -161,10 +179,11 @@ class OutlookSentSource(MessageSource):
         self.cartella, self.name = cartella, name
         self.margin = dt.timedelta(hours=cfg["mail"].get("margine_inviate_ore", MARGINE_INVIATE))
         self.own_addresses = ia.indirizzi(cfg)
+        self.strip_signatures = cfg["mail"].get("togli_firme", True)
 
     def fetch_since(self, since, tmp):
         start = (dt.datetime.fromisoformat(since) - self.margin).strftime("%Y-%m-%dT%H:%M:%S")
-        mail = estrai_inviate(self.cartella, start, self.name, self.own_addresses)
+        mail = estrai_inviate(self.cartella, start, self.name, self.own_addresses, self.strip_signatures)
         return Reading(mail, max([since] + [e["data_iso"] for e in mail]))
 
 
@@ -174,7 +193,8 @@ class TeamsBrowserSource(MessageSource):
     def __init__(self, cfg, cartella, name=""):
         self.cartella, self.name = cartella, name
         # l'indirizzo dei mittenti si chiede a Teams solo se serve a filtrarli
-        self.options = dict(cfg["teams"], con_email=not filtri.tutti_i_domini(cfg))
+        self.options = dict(cfg["teams"], con_email=not filtri.tutti_i_domini(cfg),
+                            tipi=attachments.allowed_types(cfg), max_mb=attachments.max_mb(cfg))
 
     def fetch_since(self, since, tmp):
         until, elements, calls = estrai_teams(self.cartella, since, tmp, self.options, self.name)
