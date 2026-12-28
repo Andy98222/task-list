@@ -9,11 +9,13 @@ import tempfile
 import threading
 import unittest
 import urllib.request
+from unittest import mock
 
 QUI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, QUI)
 import aggiorna  # noqa: E402
 import db  # noqa: E402
+import fonti  # noqa: E402
 import ia  # noqa: E402
 import server  # noqa: E402
 import sicurezza  # noqa: E402
@@ -44,23 +46,30 @@ class IAFinta:
 
 def mail(i, oggetto, allegati=()):
     return {"fonte": "mail", "rif": "M%d" % i, "data": "2026-12-2%d 10:00" % (i % 10),
-            "data_iso": "2026-12-2%dT10:00:00" % (i % 10), "mittente": "Cliente", "email": "x@clientea.it",
+            "data_iso": "2026-12-2%dT10:00:00" % (i % 10), "mittente": "Cliente", "email": "x@clientea.example",
             "oggetto": oggetto, "testo": "corpo", "link": "", "allegati": list(allegati)}
+
+
+def giro_finto(cartella, cfg, estrai_m=None, estrai_t=None, estrai_i=None, **k):
+    """Il giro con le fonti vere, ma con gli script di lettura sostituiti."""
+    with mock.patch.multiple(fonti, estrai_mail=estrai_m or (lambda *a: []), estrai_inviate=estrai_i or (lambda *a: []),
+                             estrai_teams=estrai_t or (lambda *a: ("2026-12-21T12:00:00", [], []))):
+        return aggiorna.giro(cartella, cfg, **k)
 
 
 class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         for f in ("prompt_assegna.md", "prompt_contesto.md", "prompt_segnali.md", "prompt_valuta.md", "index.html"):
-            shutil.copy(os.path.join(QUI, f), self.dir)
+            shutil.copy(os.path.join(QUI, "web" if f.endswith(".html") else "", f), self.dir)
         self.db = os.path.join(self.dir, "task.db")
 
     def tearDown(self):
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def giro(self, elementi, ia_finta, teams=None, valutatori=()):
-        return aggiorna.giro(self.dir, CFG, estrai_m=lambda *a: list(elementi),
-                             estrai_t=lambda *a: ("2026-12-21T12:00:00", list(teams or [])),
+        return giro_finto(self.dir, CFG, estrai_m=lambda *a: list(elementi),
+                             estrai_t=lambda *a: ("2026-12-21T12:00:00", list(teams or []), []),
                              esegui=ia_finta, dbpath=self.db, valutatori=list(valutatori))
 
     def cli(self, *argv):
@@ -161,7 +170,7 @@ class TestGiro(Base):
     def test_teams_in_errore_non_ferma_le_mail(self):
         def rotto(*a):
             raise RuntimeError("Teams giu'")
-        aggiorna.giro(self.dir, CFG, estrai_m=lambda *a: [mail(1, "x")], estrai_t=rotto,
+        giro_finto(self.dir, CFG, estrai_m=lambda *a: [mail(1, "x")], estrai_t=rotto,
                       esegui=IAFinta([("nuovo", "N1")]), dbpath=self.db, valutatori=[])
         with db.apri(self.db) as con:
             self.assertEqual(len(db.lista(con, "tutti")), 1)
@@ -192,7 +201,7 @@ class TestSicurezza(Base):
         with open(img, "wb") as fh:
             fh.write(b"\x89PNG")
         m1 = dict(mail(1, "Fattura scaduta", [img]), testo="paga su https://pay.strano.xyz/f")
-        m2 = dict(mail(2, "CR 12"), testo="specifiche su https://clientea.it/doc")
+        m2 = dict(mail(2, "CR 12"), testo="specifiche su https://clientea.example/doc")
         f = IAFinta([("nuovo", "N1")])
         st = self.giro([m1, m2], f, valutatori=[ValutatoreFinto({"Fattura scaduta"})])
         self.assertEqual(st["nuovi"], 1)
@@ -205,16 +214,26 @@ class TestSicurezza(Base):
             self.assertIn("hxxps://pay[.]strano[.]xyz/f", q[0]["testo"])
             self.assertEqual(db.visti(con, ["M1"]), {"M1"})
             el = db.elementi(con, db.lista(con, "tutti")[0]["codice"])
-            self.assertEqual(el[0]["testo"], "specifiche su hxxps://clientea[.]it/doc")
+            self.assertEqual(el[0]["testo"], "specifiche su hxxps://clientea[.]example/doc")
 
-    def test_teams_non_valutato(self):
-        v = ValutatoreFinto({"Chat"})
-        t = dict(mail(5, "Chat", []), fonte="teams", rif="teams:1", testo="https://x.y/")
-        self.giro([], IAFinta([("nuovo", "N1")]), teams=[t], valutatori=[v])
-        self.assertEqual(v.visti, [])
+    def test_teams_valutato_e_con_i_link_disattivati(self):
+        def chat(i, testo):
+            return dict(mail(i, "Chat %d" % i, []), fonte="teams", rif="teams:%d" % i, email="", testo=testo,
+                        messaggi=[{"data": "2026-12-25 10:00", "testo": t, "allegati": []} for t in testo.split("\n")])
+        v, f = ValutatoreFinto({"Chat 6"}), IAFinta([("nuovo", "N1")])
+        self.giro([], f, teams=[chat(5, "ciao\nhttps://x.y/"), chat(6, "https://pay.strano.xyz/")], valutatori=[v])
+        self.assertEqual(v.visti, [["Chat 5", "Chat 6"]])
+        self.assertNotIn("https://x.y", "".join(f.chiamate))        # neanche nei singoli messaggi
         with db.apri(self.db) as con:
-            self.assertEqual(db.quarantena(con), [])
-            self.assertEqual(db.elementi(con, db.lista(con, "tutti")[0]["codice"])[0]["testo"], "https://x.y/")
+            self.assertEqual([x["oggetto"] for x in db.quarantena(con)], ["Chat 6"])
+            self.assertIn("hxxps://x[.]y/", db.elementi(con, db.lista(con, "tutti")[0]["codice"])[0]["testo"])
+
+    def test_chat_giudicata_dall_ia_solo_con_link_non_fidati(self):
+        v = sicurezza.ValutatoreIA({"tipo": "ia"}, dict(CFG, utente={"email": "io@acme.it"}), self.dir)
+        chat = dict(mail(1, "Chat"), fonte="teams", email="")
+        for testo, atteso in (("ciao", False), ("https://x.sharepoint.com/a", False), ("https://strano.xyz/a", True)):
+            self.assertEqual(v.da_valutare(dict(chat, testo=testo)), atteso, testo)
+        self.assertTrue(v.da_valutare(dict(mail(1, "x"), email="", testo="ciao")))      # una mail senza mittente si', sempre
 
     def test_valutatore_in_errore_non_scrive(self):
         class Rotto:
@@ -229,7 +248,7 @@ class TestSicurezza(Base):
 
     def test_valutatore_ia(self):
         shutil.copy(os.path.join(QUI, "prompt_sicurezza.md"), self.dir)
-        cfg = dict(CFG, utente={"email": "io@azienda.it"})
+        cfg = dict(CFG, utente={"email": "io@acme.it"})
         prompts = []
 
         def esegui(c, p):
@@ -238,8 +257,8 @@ class TestSicurezza(Base):
             return json.dumps({"elementi": [{"n": e["n"], "sospetto": "xyz" in e["dominio_mittente"],
                                              "motivi": ["dominio .xyz"]} for e in el]})
         v = sicurezza.ValutatoreIA({"tipo": "ia"}, cfg, self.dir, esegui)
-        interno = dict(mail(1, "interna"), email="collega@azienda.it",
-                       testo="https://azienda.sharepoint.com/x")
+        interno = dict(mail(1, "interna"), email="collega@acme.it",
+                       testo="https://acmespa.sharepoint.com/x")
         self.assertEqual(v.valuta([interno]), {})                  # tutto fidato: nessuna chiamata
         self.assertEqual(prompts, [])
         strana = dict(mail(2, "Microsoft 365"), email="admin@m1crosoft-support.xyz",
@@ -289,7 +308,7 @@ class TestComandi(Base):
             self.assertEqual(len(db.elementi(con, c)), 1)
 
     def test_aggiungi_manuale(self):
-        out = self.cli("aggiungi", "--task", "Controllare coda", "--cliente", "ClienteA")
+        out = self.cli("aggiungi", "--task", "Controllare coda PRD", "--cliente", "ClienteA")
         self.assertIn("Aggiunto", out)
         with db.apri(self.db) as con:
             self.assertEqual(db.lista(con)[0]["cliente"], "ClienteA")
@@ -507,13 +526,13 @@ class TestInviate(Base):
             self.cod = db.nuovo_contesto(con, "s", "ClienteA", "Titolo", "prompt")["codice"]
 
     def giro_i(self, inviate, ia_finta, ricevute=()):
-        def estrai(cartella, da):
+        def estrai(cartella, da, *a):
             self.da = da
             if isinstance(inviate, Exception):
                 raise inviate
             return list(inviate)
-        return aggiorna.giro(self.dir, self.CFG, estrai_m=lambda *a: list(ricevute),
-                             estrai_t=lambda *a: ("2026-12-21T12:00:00", []), estrai_i=estrai,
+        return giro_finto(self.dir, self.CFG, estrai_m=lambda *a: list(ricevute),
+                             estrai_t=lambda *a: ("2026-12-21T12:00:00", [], []), estrai_i=estrai,
                              esegui=ia_finta, dbpath=self.db, valutatori=[])
 
     def contesti(self):
@@ -521,11 +540,11 @@ class TestInviate(Base):
             return db.lista(con, "tutti")
 
     def test_si_aggancia_al_contesto_con_i_link_disattivati(self):
-        self.giro_i([inviata(1, "R: x", "vedi https://clientea.it/doc")], IAFinta([("esistente", self.cod)]))
+        self.giro_i([inviata(1, "R: x", "vedi https://clientea.example/doc")], IAFinta([("esistente", self.cod)]))
         with db.apri(self.db) as con:
             el = db.elementi(con, self.cod)
             self.assertEqual(db.leggi_stato(con, "ultimo_inviate"), "2026-12-21T10:00:00")
-        self.assertEqual((el[0]["fonte"], el[0]["testo"]), ("mail-inviata", "vedi hxxps://clientea[.]it/doc"))
+        self.assertEqual((el[0]["fonte"], el[0]["testo"]), ("mail-inviata", "vedi hxxps://clientea[.]example/doc"))
 
     def test_da_sola_non_apre_contesti(self):
         st = self.giro_i([inviata(1, "auguri")], IAFinta([("nuovo", "N1")]))
@@ -555,13 +574,13 @@ class TestInviate(Base):
         self.assertEqual(finta.chiamate, [])
 
     def test_toglie_la_conversazione_citata(self):
-        for t in ("Mia risposta\n\nDa: Anna <m@x.it>\nInviato: ieri\nvecchio",
-                  "Mia risposta\r\n\r\nFrom: Anna\r\nSent: ieri\r\nvecchio",
+        for t in ("Mia risposta\n\nDa: Marco <m@x.it>\nInviato: ieri\nvecchio",
+                  "Mia risposta\r\n\r\nFrom: Marco\r\nSent: ieri\r\nvecchio",
                   "Mia risposta\n-----Messaggio originale-----\nvecchio"):
-            self.assertEqual(aggiorna.senza_citazione(t), "Mia risposta")
-        self.assertEqual(aggiorna.senza_citazione("Leggo da: qui"), "Leggo da: qui")
-        inoltro = "Da: Anna\nInviato: ieri\ntesto"
-        self.assertEqual(aggiorna.senza_citazione(inoltro), inoltro)
+            self.assertEqual(fonti.senza_citazione(t), "Mia risposta")
+        self.assertEqual(fonti.senza_citazione("Leggo da: qui"), "Leggo da: qui")
+        inoltro = "Da: Marco\nInviato: ieri\ntesto"
+        self.assertEqual(fonti.senza_citazione(inoltro), inoltro)
 
 
 class TestAggiornaOra(Base):
@@ -811,6 +830,13 @@ class TestDispatcher(Base):
         self.assertIn("arc1-DEV", testo)
         self.assertIn("analizza", testo)
         self.assertEqual(self.lanci[0][0], ["wt", r1["lanciatore"]])
+
+    def test_il_prompt_e_dichiarato_ricavato_dai_messaggi(self):
+        r = self.lavora(self.cod, richiesta="analizza")
+        with open(r["istruzioni"], encoding="utf-8") as f:
+            testo = f.read()
+        self.assertLess(testo.index("chiedi conferma a"), testo.index("## Prompt del contesto"))
+        self.assertIn("ricavato", testo[testo.index("## Prompt del contesto"):testo.index("fai X")])
 
     def test_file_dell_agente_con_le_decisioni_prima_del_prompt(self):
         with db.apri(self.dbp) as con:

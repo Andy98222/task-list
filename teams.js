@@ -1,5 +1,6 @@
-// Lettura di Teams per la Task list (solo lettura). Edge headless, profilo dedicato, accesso SSO.
-//   node teams.js leggi --da <ISO locale> --out <file.json> --allegati <cartella> [--max 50] [--no-riunioni]
+// Lettura di Teams per Slopper (solo lettura). Edge headless, profilo dedicato, accesso SSO.
+//   node teams.js leggi --da <ISO locale> --out <file.json> --allegati <cartella> [--max 50] [--no-riunioni] [--email]
+//   --email                    aggiunge a ogni messaggio l'indirizzo di chi l'ha scritto (serve al filtro dei domini)
 //   node teams.js chiamate --da <ISO locale> --out <file.json> [--max 200]   solo chiamate e riunioni (primo carico)
 //   --account <email>          un altro account, oltre a quello di Windows: ha il suo profilo e il suo accesso (vale per tutti i comandi)
 //   node teams.js login        Edge visibile sullo stesso profilo, solo se l'SSO chiede un'interazione
@@ -99,6 +100,19 @@ async function registroChiamate(get, base, da, me) {
   return out;
 }
 
+// Indirizzi dei mittenti dal servizio profili di Teams: {mri: email}. Chi non si trova resta senza.
+async function emailDi(ctx, mt, mris) {
+  const out = {};
+  for (let i = 0; i < mris.length; i += 100) {
+    const r = await ctx.request.post(`${mt.base}/users/fetchShortProfile?isMailAddress=false&enableGuest=true&includeIBBarredUsers=true&skypeTeamsInfo=true`,
+      { headers: { authorization: mt.auth, 'content-type': 'application/json' }, data: JSON.stringify(mris.slice(i, i + 100)) });
+    if (!r.ok()) throw new Error(`indirizzi dei mittenti non disponibili (HTTP ${r.status()})`);
+    for (const p of (await r.json()).value || []) if (p.mri) out[p.mri] = String(p.email || '');
+  }
+  return out;
+}
+const mriDi = (m) => (String(m.from || '').match(/[^/]+$/) || [''])[0];
+
 async function leggi(soloChiamate = false) {
   const da = new Date(arg('--da'));
   if (isNaN(da)) throw new Error('--da mancante o non valida');
@@ -109,13 +123,17 @@ async function leggi(soloChiamate = false) {
 
   const fino = new Date();
   const { ctx, page } = await sessione(true);
-  let auth = null; let base = null;
+  const conEmail = !soloChiamate && process.argv.includes('--email');
+  let auth = null; let base = null; let mt = null;
   page.on('request', (r) => {
     const m = r.url().match(/^(https:\/\/[^/]+\/api\/chatsvc\/[a-z]+\/v1)\//);
     if (m && r.headers().authorization && !auth) { auth = r.headers().authorization; base = m[1]; }
+    const p = r.url().match(/^(https:\/\/[^/]+\/api\/mt\/(?:part\/)?[^/]+\/beta)\//);
+    if (p && r.headers().authorization && !mt) mt = { auth: r.headers().authorization, base: p[1] };
   });
   await page.goto(URL_TEAMS, { waitUntil: 'domcontentloaded', timeout: 60000 });
   for (let i = 0; i < 30 && !auth; i++) await page.waitForTimeout(2000);
+  for (let i = 0; conEmail && auth && i < 15 && !mt; i++) await page.waitForTimeout(2000);
   if (!auth) {
     const u = page.url();
     await ctx.close();
@@ -141,6 +159,8 @@ async function leggi(soloChiamate = false) {
     return tipi.has(tp) && ultimo > da;
   });
 
+  if (conEmail && !mt) throw new Error('indirizzi dei mittenti non disponibili');   // senza, il filtro scarterebbe tutto: si riprova al giro dopo
+  const daCercare = new Set();
   const elementi = [];
   const chiamate = [];
   try { chiamate.push(...await registroChiamate(get, base, da, me)); } catch (e) { console.error('registro chiamate non letto: ' + e.message); }
@@ -181,7 +201,10 @@ async function leggi(soloChiamate = false) {
     let k = 0;
     for (const m of tenuti) {
       const t = new Date(m.originalarrivaltime);
-      const msg = { data: locale(t), allegati: [], testo: `[${pad(t.getDate())}/${pad(t.getMonth() + 1)} ${pad(t.getHours())}:${pad(t.getMinutes())}] ${m.imdisplayname || ''}: ${testoDaHtml(m.content)}` };
+      const mio = String(m.from || '').endsWith(me);
+      const mri = mriDi(m);
+      if (conEmail && !mio && mri) daCercare.add(mri);
+      const msg = { data: locale(t), allegati: [], mio, nome: m.imdisplayname || '', email: '', mri, testo: `[${pad(t.getDate())}/${pad(t.getMonth() + 1)} ${pad(t.getHours())}:${pad(t.getMinutes())}] ${m.imdisplayname || ''}: ${testoDaHtml(m.content)}` };
       messaggi.push(msg);
       if (!dirAll) continue;
       for (const src of [...String(m.content || '').matchAll(/<img[^>]+src="(https:\/\/[^"]*\/objects\/[^"]+)"/g)].map((x) => x[1])) {
@@ -209,6 +232,8 @@ async function leggi(soloChiamate = false) {
       allegati,
     });
   }
+  const email = daCercare.size ? await emailDi(ctx, mt, [...daCercare]) : {};
+  for (const e of elementi) for (const m of e.messaggi) { m.email = email[m.mri] || ''; delete m.mri; }
   await ctx.close();
   fs.writeFileSync(out, JSON.stringify({ fino: isoLocale(fino), chiamate, elementi }, null, 1), 'utf8');
   if (soloChiamate) return console.log(`${chiamate.length} chiamate e riunioni (${scelte.length} conversazioni lette)`);

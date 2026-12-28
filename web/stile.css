@@ -1,11 +1,11 @@
-/* Stile comune a tutte le pagine della Task list */
+/* Stile comune a tutte le pagine di Slopper */
 :root { color-scheme: light;
-  --fondo:#f4f5f8; --sup:#ffffff; --sup2:#eef0f5; --passa:#f8f9fc; --bordo:#e1e4eb; --testo:#29313d; --tenue:#5c6675;
+  --fondo:#f4f5f8; --sup:#ffffff; --sup2:#eef0f5; --passa:#e9eefa; --zebra:#f4f6fb; --bordo:#e1e4eb; --testo:#29313d; --tenue:#5c6675;
   --acc:#4263c7; --acc-f:#e8edfb; --ok:#2b7a4b; --ok-f:#e0f3e7; --err:#b3383b; --err-f:#fbe6e6; --err-b:#efc3c3;
   --avv:#8a5a0b; --avv-f:#fcf1d9; --avv-b:#ecd5a0; --viola:#6a47b8; --viola-f:#efe9fb; --cielo:#1f6c94; --cielo-f:#e2f1f9;
   --ombra:0 1px 2px rgba(30,40,60,.05), 0 6px 20px rgba(30,40,60,.05); --s1:#257de0; --s2:#f47230; }
 :root[data-tema="scuro"] { color-scheme: dark;
-  --fondo:#171a21; --sup:#1f232c; --sup2:#292e39; --passa:#242933; --bordo:#343a47; --testo:#dfe3ea; --tenue:#9ba5b5;
+  --fondo:#171a21; --sup:#1f232c; --sup2:#292e39; --passa:#2c3240; --zebra:#252a34; --bordo:#343a47; --testo:#dfe3ea; --tenue:#9ba5b5;
   --acc:#9db8f5; --acc-f:#2b3650; --ok:#8fd0a6; --ok-f:#243b2f; --err:#f0a3a3; --err-f:#452b2f; --err-b:#694046;
   --avv:#e8c27a; --avv-f:#40351f; --avv-b:#62512e; --viola:#c5b0f2; --viola-f:#372f4e; --cielo:#93cbe8; --cielo-f:#22394a;
   --ombra:0 1px 2px rgba(0,0,0,.2), 0 8px 24px rgba(0,0,0,.18); --s1:#338ced; --s2:#e76624; }

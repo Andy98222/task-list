@@ -27,7 +27,7 @@ class Base(unittest.TestCase):
         for c in ("AB", "AB_local", "RossiMeccanica"):
             os.makedirs(os.path.join(self.radice, c))
         for f in ("index.html", "timesheet.html"):
-            shutil.copy(os.path.join(QUI, f), self.app)
+            shutil.copy(os.path.join(QUI, "web" if f.endswith(".html") else "", f), self.app)
         self.db = os.path.join(self.app, "task.db")
         self.buffer = os.path.join(self.dir, "buffer.jsonl")
         self.xlsx = os.path.join(self.dir, "ts.xlsx")
@@ -54,7 +54,7 @@ class Base(unittest.TestCase):
         w = wb.create_sheet("WBS")
         w.append(ts.WBS_COLS)
         for c in wbs:
-            w.append([c[0], c[1], c[2], "Def " + c[1], "X", "100707", "ZCN", "0825", ""])
+            w.append([c[0], c[1], c[2], "Def " + c[1], "X", "123456", "ZAA", "0800", ""])
         wb.save(self.xlsx)
 
     def acc(self, giorno, cliente, wbs, calc, ore, descr="", stato="Bozza"):
@@ -82,7 +82,7 @@ class TestImport(Base):
         r = self.sinc()
         self.assertEqual([(x["workdate"], x["posid"], x["catshours"], x["longtext"]) for x in r],
                          [("2026-12-02", "100.04", 4.5, "Verifica qualità")])
-        self.assertEqual((r[0]["skostl"], r[0]["lstar"], r[0]["awart"]), ("100707", "ZCN", "0825"))
+        self.assertEqual((r[0]["skostl"], r[0]["lstar"], r[0]["awart"]), ("123456", "ZAA", "0800"))
         with db.apri(self.db) as con:
             self.assertEqual(len(ts.commesse(con)), 1)           # AB e AB_local: stessa commessa
             self.assertEqual(len(ts.righe(con, "2026-11")), 1)

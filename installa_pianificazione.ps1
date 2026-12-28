@@ -13,5 +13,5 @@ $imp = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvail
 $chi = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
 
 Register-ScheduledTask -TaskName 'TaskDaMail' -Action $azione -Trigger $trigger -Settings $imp `
-    -Principal $chi -Description 'Task list: mail Outlook e Teams raggruppati per contesto' -Force | Out-Null
+    -Principal $chi -Description 'Slopper: mail Outlook e Teams raggruppati per contesto' -Force | Out-Null
 Get-ScheduledTask TaskDaMail | Select-Object TaskName, State

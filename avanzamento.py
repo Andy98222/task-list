@@ -9,6 +9,7 @@ FASI = {"nessuna": 0, "analisi": 25, "sviluppo": 60, "test": 85, "quality": 100}
 LIVELLI = ("alta", "media", "bassa")
 FONTI = ("sap", "messaggi", "agente", "manuale")
 TIPI_IA = ("sviluppo", "analisi")       # i soli che l'IA del giro assegna da sola: non si possono eliminare
+TECNICO = "tecnico"                      # task di servizio (organizza.py): mai in lista, nelle statistiche o all'IA del giro
 TETTO_ATTESA = 90                       # percentuale massima finche' si aspetta la prova di qualcuno
 
 
@@ -114,7 +115,7 @@ def valida_regole(r):
     if not isinstance(r, dict) or not isinstance(r.get("tipi"), list) or not r["tipi"]:
         raise ValueError("serve almeno un tipo di task")
     tipi = []
-    for tid, tnome, t in _identifica(r["tipi"], "Tipo di task"):
+    for tid, tnome, t in _identifica(r["tipi"], "Tipo di task", (TECNICO,)):
         fasi, prima = [], 0
         if not isinstance(t.get("fasi", []), list):
             raise ValueError("%s: elenco delle fasi non valido" % tnome)

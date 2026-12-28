@@ -24,7 +24,7 @@ class Base(unittest.TestCase):
         self.app = os.path.join(self.dir, "_task-mail")
         os.makedirs(self.app)
         for f in ("index.html", "statistiche.html"):
-            shutil.copy(os.path.join(QUI, f), self.app)
+            shutil.copy(os.path.join(QUI, "web" if f.endswith(".html") else "", f), self.app)
         with open(os.path.join(self.app, "config.json"), "w") as f:
             json.dump({"agenti": {"claude": {"file_sessione": self.trascrizioni + "/*/{sessione}.jsonl"}}}, f)
         self.db = os.path.join(self.app, "task.db")

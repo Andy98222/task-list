@@ -35,13 +35,22 @@
   <h1>Timesheet</h1>
   <button class="btn" id="prima" aria-label="Mese precedente">‹</button><span id="mese"></span><button class="btn" id="dopo" aria-label="Mese successivo">›</button>
   <span id="msg" role="status"></span>
-  <button class="btn destra" id="sinc" title="Rilegge lavoro con Claude, chiamate Teams e task. Non cambia ciò che hai modificato o confermato">Ricalcola ore</button>
+  <button class="btn destra" id="b-ore">Invia ore</button><button class="btn" id="b-spese">Rimborso spese</button>
+  <button class="btn" id="org" title="Apre un agente che conosce ferie, festivi e righe già inviate: gli dici come vuoi le ore, propone e le cambia solo dopo la tua conferma">Organizza ore con IA</button>
+  <button class="btn" id="ridi" title="Porta a giornata piena i giorni lavorati, spostando le ore in eccesso. Le ore scritte a mano oltre la giornata si spostano; assenze e righe inviate non cambiano">Ridistribuisci ore</button><button class="btn" id="ridi-no" hidden>Annulla ridistribuzione</button>
+  <button class="btn" id="azz" title="Mette a zero tutte le ore del mese, anche confermate o già inviate, tranne ferie e permessi. In SAP non cambia nulla">Azzera ore</button><button class="btn" id="azz-no" hidden>Annulla azzeramento</button>
+  <button class="btn" id="sinc" title="Rilegge lavoro con Claude, chiamate Teams, task e i permessi nelle mail inviate. Non cambia ciò che hai modificato o confermato">Ricalcola ore</button>
 </header>
-<main id="contenuto">
+<main id="contenuto" data-token="{token}">
+  <section class="card" id="orga" hidden><h2>Organizza ore con IA</h2>
+    <form id="org-f"><label>Come vuoi organizzare le ore di questo mese? (facoltativo)<textarea id="org-t" maxlength="4000" placeholder="Es. porta tutti i giorni a 8 ore, quello che manca mettilo su ClienteA"></textarea></label>
+      <div style="display:flex;gap:8px;margin-top:12px;align-items:center;flex-wrap:wrap"><button class="btn primo" id="org-v">Apri agente</button><button class="btn" type="button" id="org-c">Chiudi</button>
+      <span class="nota">Si apre nel terminale. Propone le ore e le cambia solo dopo la tua conferma; in SAP non invia nulla.</span></div></form></section>
+  <section class="card" id="invio" hidden></section>
   <section class="card"><div class="scorri"><table id="griglia"></table></div>
     <form id="nuova" style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
       <select id="n-com" aria-label="Commessa della nuova riga"></select><button class="btn">Aggiungi riga</button></form>
-    <div class="legenda">Sfondo giallo: attività trovata nei task ma nessuna ora. Puntinato: ore modificate a mano. Verde: confermate. Totale giallo: sotto le ore del giorno; rosso: sopra.</div>
+    <div class="legenda">Sfondo giallo: attività trovata nei task ma nessuna ora. Puntinato: ore modificate a mano. Verde: confermate. Colonna grigia: fine settimana o festivo. Totale giallo: sotto le ore del giorno; rosso: sopra.</div>
   </section>
   <section class="card" id="det" hidden></section>
   <section class="card"><h2>Commesse per cliente</h2><div class="scorri"><table class="tab" id="com"></table></div>
@@ -62,7 +71,7 @@ function avviso(t, err) { $("msg").textContent = t; $("msg").className = err ? "
 async function api(cosa, corpo) {
   const r = await fetch("/api/timesheet" + cosa, corpo ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(corpo)} : {cache: "no-store"});
   const j = await r.json();
-  if (!r.ok) throw new Error(j.errore === "non trovato" ? "app aggiornata, rilancia task.bat" : j.errore);
+  if (!r.ok) throw new Error(j.errore === "non trovato" ? "app aggiornata, rilancia slopper.bat" : j.errore);
   return j;
 }
 async function carica() { const chiesto = m, x = await api("?mese=" + m); if (chiesto === m) { d = x; disegna(); } }
@@ -75,8 +84,8 @@ const riga = (g, c, p) => d.righe.find(r => r.workdate === g && r.cliente === c 
 function disegna() {
   const [a, mm] = m.split("-").map(Number), n = new Date(a, mm, 0).getDate();
   $("mese").textContent = new Date(a, mm - 1, 1).toLocaleDateString("it-IT", {month: "long", year: "numeric"});
-  const gg = [...Array(n)].map((_, i) => { const x = new Date(a, mm - 1, i + 1); return {iso: `${m}-${pad(i + 1)}`, n: i + 1, w: x.getDay(), l: "DLMMGVS"[x.getDay()], fut: x > oggi}; });
-  const we = g => g.w % 6 === 0 ? "we" : "";
+  const gg = [...Array(n)].map((_, i) => { const x = new Date(a, mm - 1, i + 1); return {iso: `${m}-${pad(i + 1)}`, n: i + 1, w: x.getDay(), f: d.festivi[`${m}-${pad(i + 1)}`] || "", l: "DLMMGVS"[x.getDay()], fut: x > oggi}; });
+  const we = g => g.w % 6 === 0 || g.f ? "we" : "", lav = g => g.w % 6 && !g.f;
   const chiavi = [...new Set([...d.righe.map(r => chiave(r.cliente, r.posid)), ...extra])].sort((x, y) => x.localeCompare(y));
   const tot = {};
   let mese = 0;
@@ -86,19 +95,20 @@ function disegna() {
     const celle = gg.map(g => {
       const r = riga(g.iso, c, p), h = r ? r.catshours : 0;
       t += h; tot[g.iso] = (tot[g.iso] || 0) + h;
-      const cl = [r && !h && !r.manuale ? "vuota" : "", r && r.stato === "Confermato" ? "conf" : "", r && r.manuale ? "man" : "", sel && sel[0] === g.iso && sel[1] === c && sel[2] === p ? "sel" : ""].join(" ");
+      const cl = [r && !h && !r.manuale && r.ore_prima == null ? "vuota" : "", r && r.stato === "Confermato" ? "conf" : "", r && r.manuale ? "man" : "", sel && sel[0] === g.iso && sel[1] === c && sel[2] === p ? "sel" : ""].join(" ");
       return `<td class="${we(g)}"><input inputmode="decimal" class="${cl}" value="${ore(h)}" title="${esc(r ? r.longtext : "")}" aria-label="${esc(c)} ${esc(p)} ${g.n}" data-g="${g.iso}" data-c="${esc(c)}" data-p="${esc(p)}"></td>`;
     }).join("");
     mese += t;
     return `<tr><td class="fisso"><b>${esc(c)}</b> ${com.definizione && com.definizione !== c ? `<span class="nota">${esc(com.definizione)}</span>` : ""}<br>${p ? `<span class="num">${esc(p)}</span>` : '<span class="manca">senza commessa</span>'}</td>${celle}<td><b>${ore(t)}</b></td></tr>`;
   }).join("");
-  $("griglia").innerHTML = `<thead><tr><th class="fisso">Cliente e commessa</th>${gg.map(g => `<th class="${we(g)}">${g.l}<br>${g.n}</th>`).join("")}<th>Tot.</th></tr></thead>
+  $("griglia").innerHTML = `<thead><tr><th class="fisso">Cliente e commessa</th>${gg.map(g => `<th class="${we(g)}" title="${esc(g.f)}">${g.l}<br>${g.n}</th>`).join("")}<th>Tot.</th></tr></thead>
     <tbody>${corpo || `<tr><td class="fisso">Nessuna ora in questo mese</td></tr>`}<tr class="tot"><td class="fisso">Totale</td>${gg.map(g => { const h = tot[g.iso] || 0;
-      return `<td class="${we(g)} ${h > d.ore_giorno ? "oltre" : g.w % 6 && !g.fut && h < d.ore_giorno ? "sotto" : ""}">${ore(h) || (g.w % 6 && !g.fut ? "0" : "")}</td>`; }).join("")}<td>${ore(mese)}</td></tr></tbody>`;
+      return `<td class="${we(g)} ${h > d.ore_giorno ? "oltre" : lav(g) && !g.fut && h < d.ore_giorno ? "sotto" : ""}">${ore(h) || (lav(g) && !g.fut ? "0" : "")}</td>`; }).join("")}<td>${ore(mese)}</td></tr></tbody>`;
   $("clienti").innerHTML = d.clienti.map(c => `<option value="${esc(c)}">`).join("");
   const senza = d.clienti.filter(c => !d.commesse.some(x => x.cliente === c));
   $("n-com").innerHTML = d.commesse.map(c => `<option value="${esc(chiave(c.cliente, c.posid))}">${esc(c.cliente)} · ${esc(c.posid)} ${esc(c.definizione)}</option>`).join("") +
     senza.map(c => `<option value="${esc(chiave(c, ""))}">${esc(c)} · senza commessa</option>`).join("");
+  $("ridi-no").hidden = !d.righe.some(r => r.ore_prima != null);
   $("max-ore").textContent = ore(d.chiamate_max_ore ?? 4);
   dettaglio(); disegnaCommesse(); disegnaChiamate();
 }
@@ -115,7 +125,7 @@ function dettaglio() {
     ${campo("skostl", "CdC mittente")}${campo("lstar", "TdA")}${campo("awart", "Tipo att.")}${campo("raufnr", "Ordine")}${campo("tipo_ticket", "Tipo ticket")}${campo("nr_ticket", "Nr. ticket")}${campo("pernr", "Matricola")}
     <label class="largo">Descrizione attività<input data-k="ltxa1" value="${esc(r.ltxa1)}"></label>
     <label class="largo">Descrizione del giorno<textarea data-k="longtext">${esc(r.longtext)}</textarea></label></div>
-    <div class="nota" style="margin-top:8px">Ore calcolate: ${ore(r.ore_calcolate) || 0}${r.manuale ? " · ore fissate a mano, il ricalcolo non le cambia" : ""}</div>
+    <div class="nota" style="margin-top:8px">Ore calcolate: ${ore(r.ore_calcolate) || 0}${r.inviata ? " · inviata in SAP" : ""}${r.manuale ? " · ore fissate a mano, il ricalcolo non le cambia" : ""}</div>
     ${r.task || chi.length ? `<ul class="nota">${r.task.split(" ").filter(Boolean).map(t => `<li>${esc(t)} ${esc(d.titoli[t] || "")}</li>`).join("")}${chi.map(c => `<li>${esc(c.inizio.slice(11))}-${esc(c.fine.slice(11))} ${esc(c.titolo)}</li>`).join("")}</ul>` : ""}`;
 }
 
@@ -164,13 +174,109 @@ $("com").addEventListener("click", async e => {
   salva("/commesse", c, "Commessa aggiunta");
 });
 $("ch").addEventListener("change", e => salva("/chiamate", {rif: e.target.dataset.rif, cliente: e.target.value}, "Chiamata assegnata, ore ricalcolate"));
-function vai(n) { const [a, mm] = m.split("-").map(Number), x = new Date(a, mm - 1 + n, 1); m = `${x.getFullYear()}-${pad(x.getMonth() + 1)}`; sel = null; extra = []; history.replaceState(null, "", "?mese=" + m); carica().catch(e => avviso(e.message, true)); }
+function vai(n) { const [a, mm] = m.split("-").map(Number), x = new Date(a, mm - 1 + n, 1); m = `${x.getFullYear()}-${pad(x.getMonth() + 1)}`; sel = null; extra = []; inv = null; $("invio").hidden = $("azz-no").hidden = true; history.replaceState(null, "", "?mese=" + m); carica().catch(e => avviso(e.message, true)); }
 $("prima").onclick = () => vai(-1); $("dopo").onclick = () => vai(1);
 async function sincronizza() {
   $("sinc").disabled = true; avviso("Ricalcolo le ore…");
-  await salva("/sincronizza", {}, "Ore aggiornate"); $("sinc").disabled = false;
+  const r = await salva("/sincronizza", {mese: m}, "Ore aggiornate"); $("sinc").disabled = false;
+  if (r && r.avvisi.length) avviso("Ore aggiornate, ma " + r.avvisi.join("; "), true);
 }
 $("sinc").onclick = sincronizza;
+async function ridistribuisci(annulla) {
+  $("ridi").disabled = $("ridi-no").disabled = true; avviso("Ridistribuisco le ore…");
+  const r = await salva("/ridistribuisci", {mese: m, annulla}, annulla ? "Ridistribuzione annullata" : "Ore ridistribuite");
+  $("ridi").disabled = $("ridi-no").disabled = false;
+  if (!r || annulla) return;
+  const diff = r.dopo - r.prima;
+  avviso(`Ore ridistribuite: ${ore(r.spostate) || 0} spostate` + (diff ? `, ${ore(Math.abs(diff))} ${diff > 0 ? "aggiunte" : "tolte"} per arrivare a ${ore(d.ore_giorno)} al giorno` : "") +
+    (r.vuoti.length ? `. Giorni lasciati vuoti: ${r.vuoti.map(g => Number(g.slice(8))).join(", ")}` : ""));
+}
+$("ridi").onclick = () => ridistribuisci(false); $("ridi-no").onclick = () => ridistribuisci(true);
+
+// ---------- azzeramento
+$("azz").onclick = async () => {
+  const chiesto = m;
+  $("azz").disabled = true;
+  try {
+    const p = await api("/azzera", {mese: chiesto, prova: true});
+    if (!p.righe) avviso("Non c'è nulla da azzerare");
+    else if (confirm(`Azzero ${$("mese").textContent}? ${ore(p.ore) || 0} ore su ${p.righe} righe, anche confermate o scritte a mano. Ferie e permessi restano.` +
+        (p.inviate.length ? `\n\n${p.inviate.length} righe sono già inviate: in SAP quelle ore restano e vanno corrette a mano in CAT2.` : "")))
+      if (await salva("/azzera", {mese: chiesto}, "Ore azzerate")) $("azz-no").hidden = m !== chiesto;
+  } catch (e) { avviso("Non azzerato: " + e.message, true); }
+  $("azz").disabled = false;
+};
+$("azz-no").onclick = async () => { if (await salva("/modifiche", {mese: m, annulla: true}, "Azzeramento annullato")) $("azz-no").hidden = true; };
+
+// ---------- agente del timesheet
+$("org").onclick = () => { $("orga").hidden = !$("orga").hidden; if (!$("orga").hidden) $("org-t").focus(); };
+$("org-c").onclick = () => { $("orga").hidden = true; };
+$("org-f").addEventListener("submit", async e => {
+  e.preventDefault(); $("org-v").disabled = true; avviso("Apro l'agente…");
+  try {
+    const r = await api("/organizza", {mese: m, richiesta: $("org-t").value});
+    if (r.gia_aperto) avviso("L'agente di questo mese è già aperto nel terminale: scrivi lì la richiesta", true);
+    else { $("orga").hidden = true; $("org-t").value = ""; avviso("Agente aperto nel terminale. Quando torni qui le ore si aggiornano"); }
+  } catch (x) { avviso("Agente non aperto: " + x.message, true); }
+  $("org-v").disabled = false;
+});
+// l'agente cambia le ore mentre la pagina e' aperta: al ritorno si ridisegna, ma solo se qualcosa e' cambiato
+addEventListener("focus", async () => {
+  const chiesto = m;
+  try { const x = await api("?mese=" + chiesto); if (chiesto === m && d && JSON.stringify(x) !== JSON.stringify(d) && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { d = x; disegna(); } } catch (e) {}
+});
+
+// ---------- invio al sistema aziendale ----------
+let inv = null;                                      // {cosa, dati}
+const gma = g => g.split("-").reverse().join("/"), gset = g => new Date(g + "T12:00").toLocaleDateString("it-IT", {weekday: "short", day: "2-digit", month: "2-digit"});
+async function anteprima(cosa, q) {
+  try {
+    const r = await fetch(`/api/invio/${cosa}?${new URLSearchParams(q)}`, {cache: "no-store"}), j = await r.json();
+    if (!r.ok) throw new Error(j.errore);
+    inv = {cosa, dati: j}; disegnaInvio(); avviso("");
+  } catch (e) { avviso(e.message, true); }
+}
+const piede = x => `<div style="display:flex;gap:8px;margin-top:12px;align-items:center;flex-wrap:wrap"><button class="btn primo" data-i="manda" ${x.connessione ? "" : "disabled"}>${x.salva ? "Compila e salva in SAP" : "Compila in SAP"}</button>
+  <button class="btn" data-i="chiudi">Chiudi</button><span class="nota">${x.connessione ? `Collegamento «${esc(x.connessione)}», in VPN. ${x.salva ? "" : "Il salvataggio lo fai tu in SAP, dopo aver controllato."}` : 'Manca il collegamento SAP: <a href="/impostazioni#timesheet">Impostazioni</a>'}</span></div><div id="i-esito" role="status"></div>`;
+function disegnaInvio() {
+  const x = inv.dati; $("invio").hidden = false;
+  if (inv.cosa === "ore") $("invio").innerHTML = `<h2>Invia ore: settimana ${gma(x.lunedi)} - ${gma(x.domenica)}</h2>
+    <button class="btn" data-i="-7" aria-label="Settimana precedente">‹</button> <button class="btn" data-i="7" aria-label="Settimana successiva">›</button>
+    <div class="scorri"><table class="tab"><thead><tr><th>Giorno</th><th>Cliente</th><th>Commessa</th><th>TdA</th><th>Tipo att.</th><th>Descrizione attività</th><th>Ticket</th><th>Ore</th></tr></thead><tbody>${x.righe.map(r =>
+      `<tr><td>${gset(r.workdate)}</td><td>${esc(r.cliente)}</td><td>${esc(r.posid)}</td><td>${esc(r.lstar)}</td><td>${esc(r.awart)}</td><td>${esc(r.ltxa1)}</td><td>${esc([r.tipo_ticket, r.nr_ticket].filter(Boolean).join(" "))}</td><td>${ore(r.catshours)}</td></tr>`).join("") || '<tr><td colspan="8">Nessuna riga da inviare</td></tr>'}</tbody></table></div>
+    ${x.gia_inviate ? `<div class="nota" style="margin-top:8px">${x.gia_inviate} righe già inviate, non vengono rimandate.</div>` : ""}
+    ${x.avvisi.length ? `<ul class="manca">${x.avvisi.map(a => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}${piede(x)}`;
+  else $("invio").innerHTML = `<h2>Rimborso spese: ${esc($("mese").textContent)}</h2>
+    <div class="campi"><label>Motivo<input id="i-motivo" value="${esc(x.motivo)}"></label><label>Commessa<input id="i-wbs" value="${esc(x.wbs)}"></label></div>
+    <div class="scorri"><table class="tab"><thead><tr><th>Giorno</th><th>Ore</th><th>${esc(x.pasto_codice)} buono pasto</th><th>${esc(x.indennita_codice)} indennità ${ore(x.indennita_importo)} ${esc(x.divisa)}</th></tr></thead><tbody>${x.giorni.map(g =>
+      `<tr><td>${gset(g.data)}</td><td>${ore(g.ore)}</td>${["pasto", "indennita"].map(k => `<td><input type="checkbox" data-s="${k}" data-g="${g.data}" aria-label="${k} ${g.data}" ${g[k] ? "checked" : ""}></td>`).join("")}</tr>`).join("") || '<tr><td colspan="4">Nessun giorno lavorato</td></tr>'}</tbody></table></div>
+    <div class="nota" id="i-tot"></div><div class="nota">I giorni di indennità sono una proposta: spunta quelli che ti spettano davvero.</div>${piede(x)}`;
+  totale();
+}
+const scelti = k => [...document.querySelectorAll(`#invio [data-s="${k}"]:checked`)].map(i => i.dataset.g);
+function totale() { if (inv && inv.cosa === "spese") $("i-tot").textContent = `${scelti("pasto").length} buoni pasto, ${scelti("indennita").length} indennità, totale ${ore(scelti("indennita").length * inv.dati.indennita_importo) || 0} ${inv.dati.divisa}`; }
+$("invio").addEventListener("change", totale);
+$("invio").addEventListener("click", async e => {
+  const b = e.target.closest("[data-i]"); if (!b) return;
+  const a = b.dataset.i;
+  if (a === "chiudi") { $("invio").hidden = true; inv = null; return; }
+  if (a !== "manda") { const g = new Date(inv.dati.lunedi + "T12:00"); g.setDate(g.getDate() + Number(a)); return anteprima("ore", {giorno: `${g.getFullYear()}-${pad(g.getMonth() + 1)}-${pad(g.getDate())}`}); }
+  const corpo = inv.cosa === "ore" ? {giorno: inv.dati.lunedi} : {mese: m, motivo: $("i-motivo").value, wbs: $("i-wbs").value, pasto: scelti("pasto"), indennita: scelti("indennita")};
+  b.disabled = true; $("i-esito").className = "nota"; $("i-esito").textContent = "Compilo in SAP: non usare la finestra SAP finché non ho finito…";
+  try {
+    const r = await fetch("/api/invio/" + inv.cosa, {method: "POST", headers: {"Content-Type": "application/json", "X-Token": $("contenuto").dataset.token}, body: JSON.stringify(corpo)}), j = await r.json();
+    if (!r.ok) throw new Error(j.errore);
+    $("i-esito").textContent = `${j.scritte} righe scritte. ${j.salvato ? "Salvato in SAP." : j.scritte ? "Controlla e salva in SAP." : ""} ${j.saltate.length ? "Saltate: " + j.saltate.join("; ") : ""} ${j.messaggio || ""}`;
+    if (inv.cosa === "ore" && j.scritte && !j.salvato) {
+      const s = document.createElement("button"); s.className = "btn"; s.textContent = "Ho salvato in SAP"; s.style.marginLeft = "8px";
+      s.onclick = async () => { if (await salva("/inviate", {ids: j.id_scritte}, "Righe segnate come inviate")) anteprima("ore", {giorno: inv.dati.lunedi}); };
+      $("i-esito").append(s);
+    } else if (inv.cosa === "ore") carica();
+  } catch (x) { $("i-esito").className = "err"; $("i-esito").textContent = x.message; }
+  b.disabled = false;
+});
+$("b-ore").onclick = () => { const o = `${oggi.getFullYear()}-${pad(oggi.getMonth() + 1)}-${pad(oggi.getDate())}`; anteprima("ore", {giorno: sel ? sel[0] : o.startsWith(m) ? o : m + "-01"}); };
+$("b-spese").onclick = () => anteprima("spese", {mese: m});
 carica().catch(e => avviso(e.message, true));
 </script>
 </body>

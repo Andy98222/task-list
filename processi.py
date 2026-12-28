@@ -122,7 +122,7 @@ def _occupato(pid, sessioni):
 
 
 def agenti(cartella=CARTELLA, tab=None, sessioni=SESSIONI_CLAUDE):
-    """Agenti vivi della Task list: [{codice, stato, agente, processi}]."""
+    """Agenti vivi di Slopper: [{codice, stato, agente, processi}]."""
     tab = tabella() if tab is None else tab
     rx = re.compile(re.escape(os.path.normcase(os.path.join(cartella, "sessioni")) + os.sep)
                     + r"(\w+)" + re.escape(os.sep) + r"avvia(_fondo)?\.cmd", re.I)

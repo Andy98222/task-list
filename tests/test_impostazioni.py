@@ -11,7 +11,7 @@ import threading
 import types
 import unittest
 
-from test_tutto import CFG, QUI, Base, IAFinta, mail
+from test_tutto import CFG, QUI, Base, IAFinta, giro_finto, mail
 
 import aggiorna
 import avanzamento
@@ -219,7 +219,7 @@ class TestPiuAccount(Base):
             self.i.append((casella, list(miei)))
             return (inviate_di or {}).get(casella, [])
         self.ia = IAFinta([("nuovo", "k%d" % n) for n in range(nuovi)])
-        return aggiorna.giro(self.dir, self.CFG, estrai_m=m, estrai_t=t, estrai_i=i, esegui=self.ia, dbpath=self.db, valutatori=[])
+        return giro_finto(self.dir, self.CFG, estrai_m=m, estrai_t=t, estrai_i=i, esegui=self.ia, dbpath=self.db, valutatori=[])
 
     def stato(self, k):
         with db.apri(self.db) as con:
@@ -253,9 +253,10 @@ class TestPiuAccount(Base):
         self.assertEqual(self.giro_piu({}, {"": [c], "due@example.org": [c]})["nuovi"], 1)
 
     def test_una_sola_casella_come_prima(self):
-        def rigida(cartella, da, tmp, kb):
+        def rigida(cartella, da, tmp, kb, cartelle, casella):
+            self.assertEqual((cartelle, casella), ([], ""))
             return [mail(1, "x")]
-        aggiorna.giro(self.dir, CFG, estrai_m=rigida, estrai_t=lambda c, d, t, k: ("2026-12-21T12:00:00", []),
+        giro_finto(self.dir, CFG, estrai_m=rigida, estrai_t=lambda *a: ("2026-12-21T12:00:00", [], []),
                       esegui=IAFinta([("nuovo", "a")]), dbpath=self.db, valutatori=[])
 
 

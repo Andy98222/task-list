@@ -72,7 +72,7 @@ async function carica() {
   try {
     const r = await fetch("/api/statistiche?" + new URLSearchParams({dal, al, cliente}), {cache: "no-store"}), d = await r.json();
     if (mio !== giro) return;
-    if (!r.ok) throw new Error(d.errore === "non trovato" ? "app aggiornata, rilancia task.bat" : d.errore);
+    if (!r.ok) throw new Error(d.errore === "non trovato" ? "app aggiornata, rilancia slopper.bat" : d.errore);
     $("msg").textContent = d.avviso; $("msg").className = d.avviso ? "err" : "";
     $("dal").value = d.dal; $("al").value = d.al;
     $("cliente").innerHTML = '<option value="">Tutti i clienti</option>' + [...new Set([...d.clienti, ...(cliente ? [cliente] : [])])].map(c => `<option ${c === cliente ? "selected" : ""}>${esc(c)}</option>`).join("");
@@ -135,7 +135,7 @@ function disegna(d) {
       ${tabella([["Cliente", "sx"], ["Completati"], ["Giorni medi"], ["Con agente"], ["Token medi"]], d.per_cliente.map(c => [esc(c.cliente) || "senza cliente", num(c.completati), num(c.giorni_medi), num(c.task_agente), tok(c.token_medi)]))}</section>
   </div>
   <section class="card"><h2>Token per task</h2>
-    <div class="nota">Token = testo nuovo letto (anche scritto in cache) + risposte generate. La cache riletta è a parte: pesa molto meno sul consumo, in media ${tok(t.media_cache)} per task. Conta solo il lavoro fatto dagli agenti aperti dalla Task list.${parziale}</div>
+    <div class="nota">Token = testo nuovo letto (anche scritto in cache) + risposte generate. La cache riletta è a parte: pesa molto meno sul consumo, in media ${tok(t.media_cache)} per task. Conta solo il lavoro fatto dagli agenti aperti da Slopper.${parziale}</div>
     ${tabella([["Cod.", "sx cod"], ["Cliente", "sx"], ["Task", "sx tit"], ["Token"], ["di cui generati"], ["Cache riletta"], ["Tempo agente"], ["Risposte"]],
       d.task.map(x => [esc(x.codice), esc(x.cliente), esc(x.titolo.length > 130 ? x.titolo.slice(0, 129) + "…" : x.titolo) || "task eliminato", tok(x.nuovi), tok(x.output), tok(x.cache), tempo(x.secondi), num(x.turni)]))}</section>
   <details><summary>Dati dei grafici in tabella</summary><div class="card" style="margin-top:8px">

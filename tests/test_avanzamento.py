@@ -50,7 +50,7 @@ class BaseA(Base):
     def setUp(self):
         super().setUp()
         for f in ("prompt_segnali.md", "prompt_valuta.md"):
-            shutil.copy(os.path.join(QUI, f), self.dir)
+            shutil.copy(os.path.join(QUI, "web" if f.endswith(".html") else "", f), self.dir)
 
 
 class IASegnali(IAFinta):

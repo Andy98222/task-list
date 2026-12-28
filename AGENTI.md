@@ -1,13 +1,13 @@
-# Task list (istruzioni per qualsiasi agente IA)
+# Slopper (istruzioni per qualsiasi agente IA)
 
-Lista personale dei lavori dell'utente, organizzata per **contesti**. Un contesto è un argomento di lavoro
+Slopper è la lista personale dei lavori dell'utente, organizzata per **contesti**. Un contesto è un argomento di lavoro
 (CR, bug, sviluppo, analisi) di un cliente. Ha un **prompt** che si aggiorna da solo e degli **elementi**:
 mail, blocchi di chat Teams, richieste manuali e risposte degli agenti, con le loro immagini.
 
-Cartella: quella di questo file (dentro la radice dei clienti, es. `Clienti\_task-list\`).
+Cartella: quella di questo file (dentro la radice dei clienti, es. `Clienti\_slopper\`).
 Dati: `task.db` (SQLite) nella cartella indicata da `config.json` → `cartella_dati`, fuori da OneDrive; ogni giorno
 una copia in `backup/` (le ultime 7). Immagini in `allegati/`. **Non modificarlo a mano: usa sempre `python task.py ...`** da questa cartella.
-Pagine: `task.bat` → http://127.0.0.1:8765 (Task, Timesheet, Statistiche, Impostazioni; file in `web/`)
+Pagine: `slopper.bat` → http://127.0.0.1:8765 (Task, Timesheet, Statistiche, Impostazioni; file in `web/`)
 
 ## Comandi
 
@@ -38,10 +38,14 @@ Pagine: `task.bat` → http://127.0.0.1:8765 (Task, Timesheet, Statistiche, Impo
 | mail sospette | `python task.py quarantena` (`--rilascia <id>` se non era sospetta, `--elimina <id>`) |
 | eliminare i contesti chiusi da tempo (senza copia) | `python task.py pulisci --giorni 60` |
 | timesheet: ricalcolare le ore | `python task.py timesheet` (`--recupera AAAA-MM-GG AAAA-MM-GG` ricostruisce i giorni persi dalle trascrizioni di Claude Code) |
+| timesheet: agente che organizza le ore | `python task.py organizza apri AAAA-MM [--domanda "richiesta"]` |
+| timesheet: leggere, cambiare, annullare | `python task.py organizza mostra\|applica\|azzera\|annulla AAAA-MM` (`--file modifiche.json`, `--prova`, `--forza`) |
 | esportare in CSV | `python task.py esporta` |
 
 `<rif>` è il codice di 6 caratteri oppure parole che individuano un solo contesto. Se il riferimento è
 ambiguo il comando elenca i candidati: chiedi all'utente quale.
+
+Installare, riparare o dare l'app a un collega: `INSTALLA.md`.
 
 ## Come comportarsi
 
@@ -90,13 +94,22 @@ ambiguo il comando elenca i candidati: chiedi all'utente quale.
 
 - **Giro automatico** (`aggiorna.py`, attività pianificata Windows `TaskDaMail` ogni 10 minuti, log in
   `aggiorna.log`):
+  - legge dalle **fonti** (`fonti.py`): il giro conosce solo l'interfaccia `MessageSource` (`fetch_since`), una fonte per casella e
+    account. Il metodo si sceglie con `mail.metodo` (oggi solo `outlook`) e `teams.metodo` (oggi solo `browser`), anche dalla pagina
+    Impostazioni. Per un metodo nuovo, per esempio un'API: una classe registrata in `METHODS`, il resto non cambia;
   - legge le mail nuove di Outlook, della casella principale e delle altre in `mail.caselle` (con le immagini allegate da 20 KB in su);
   - legge la posta inviata (`estrai_inviate.ps1`, si spegne con `mail.inviate: false`): aggiorna i contesti
     esistenti, per esempio con chi si aspetta, ma non ne apre di nuovi e non riapre quelli chiusi. Una mail con
     invio programmato conta solo dall'ora in cui parte;
   - per l'account di Windows e per gli altri in `teams.account`, legge le 50 conversazioni Teams più recenti: chat 1:1, di gruppo e di riunione, più i messaggi dei
     canali che menzionano l'utente, con le immagini;
-  - **sicurezza** (`sicurezza.py`, config `sicurezza`): i link delle mail diventano non cliccabili
+  - **filtri** (`filtri.py`, config `sicurezza`, pagina Impostazioni): solo codice, prima di qualunque IA e dell'archivio.
+    `domini_ammessi` (`*` = tutti, predefinito) vale per mittente delle mail, tutti i destinatari delle inviate e mittente dei
+    messaggi Teams (l'indirizzo si chiede a Teams solo se c'è un elenco; se non si riesce il giro di Teams riprova dopo);
+    un indirizzo sconosciuto non è ammesso. `parole_bloccate` (`password*`, `passwd*`, `pwd*`) scarta la mail o il singolo
+    messaggio di chat. Ciò che è bloccato non si conserva e non si recupera: nel log restano solo i conteggi. Le riunioni
+    con una parola bloccata nel titolo restano nel timesheet col titolo nascosto. Non controlla immagini, richieste scritte a mano e risposte degli agenti;
+  - **sicurezza** (`sicurezza.py`, config `sicurezza`): i link di mail e chat Teams diventano non cliccabili
     (`hxxps://dominio[.]it`); i **valutatori** configurati giudicano ogni mail e basta che uno la
     segnali perché vada in **quarantena**: non arriva all'IA né agli agenti, le immagini sono eliminate,
     resta visibile nella pagina con i motivi. Valutatori astratti (classe con `valuta`, registro
@@ -135,13 +148,31 @@ ambiguo il comando elenca i candidati: chiedi all'utente quale.
   - Teams dà la durata della riunione, non la presenza; oltre 4 ore conta solo se l'utente sceglie il cliente.
   - Il cliente di una chiamata si ricava dal titolo della riunione o dalla scelta già fatta per lo stesso titolo;
     altrimenti resta da assegnare. Non inventare clienti né commesse.
+  - **Descrizione attività** (`ltxa1`, al massimo `timesheet.descrizione_max` caratteri): quella della commessa, se c'è; altrimenti il testo del
+    giorno accorciato, dall'IA con «Ricalcola ore» e prima solo tagliato. Quella scritta a mano resta.
+  - **Ferie e permessi** (`assenze.py`): «Ricalcola ore» li cerca nelle mail inviate; righe del cliente `Assenze`, ore secondo
+    `assenze.orario`. Il motivo del permesso non si conserva: non riportarlo.
+  - **Ridistribuisci ore** (`timesheet.ridistribuisci`): porta a `ore_giorno` i giorni lavorati del mese; non tocca assenze e righe inviate,
+    e quelle confermate o scritte a mano solo se serve (eccedenza oltre la giornata, giorno corto). Festivi: `timesheet.festivi`. Le ore di prima restano in `ore_prima` e «Annulla ridistribuzione» le rimette. Lo preme solo l'utente.
+  - **Organizza ore con IA** (`organizza.py`): un task di tipo `tecnico` al mese, mai in lista, statistiche o giro; il suo tempo non finisce
+    nelle ore. Propone, applica dopo la conferma dell'utente e può annullare. Per capire che cosa è stato fatto usa `organizza verifica
+    AAAA-MM --cliente X --domanda "..."`: agente del cliente in sola lettura, chiuso appena risponde.
+  - **API per modificare le ore** (solo timesheet interno, mai SAP): `POST http://127.0.0.1:8765/api/timesheet/modifiche`, JSON
+    `{"mese": "AAAA-MM", "modifiche": [{"giorno", "cliente", "commessa", "ore", "descrizione"}], "prova": true}`; `ore` è il valore finale,
+    facoltativi `descrizione`, `testo`, `tipo_ticket`, `nr_ticket`, `cdc`, `tda`, `ordine`, `tipo_attivita`, `stato`. Tutte o nessuna; `"annulla": true` toglie l'ultima. Rifiuta assenze, righe inviate e commesse sconosciute; festivi e
+    oltre giornata solo con `"forza": true`. Chiedi conferma all'utente prima di scrivere.
+  - **Azzera ore** (tasto con conferma, `organizza azzera`, `POST /api/timesheet/azzera` con `{"mese", "prova"}`): mette a zero il mese tranne le
+    assenze, comprese le righe inviate, che tornano in bozza. SAP non cambia e l'invio non sovrascrive ore già presenti: vanno corrette in CAT2.
+- **Invio** (`invio.py`, config `invio` e `rimborso`): ore e rimborso spese passano dall'interfaccia `SendTarget`; oggi c'è solo SAP GUI
+  (`sapgui.py`, CAT2 e PR05). Lo avvia **solo l'utente** dalla pagina Timesheet: un agente non invia, non salva e non attiva `invio.salva` se
+  l'utente non lo chiede. Se SAP mostra una schermata inattesa si ferma e la descrive in `sap_ultima_schermata.txt` nella cartella dei dati.
 - **Statistiche** (`statistiche.py`, pagina `/statistiche`): per periodo e cliente, tempi di chiusura dei task e token
   spesi dai loro agenti.
   - Giorni di chiusura = dall'arrivo del primo messaggio alla spunta "Fatto", in giorni di calendario.
   - Token nuovi = input + scrittura della cache + output; la cache riletta è mostrata a parte. La media è sui task su cui
     un agente ha lavorato nel periodo.
-  - I token vengono dalle trascrizioni delle sessioni aperte dalla Task list, copiati a ogni giro in `stat_uso`. Non
-    comprendono il lavoro fatto fuori dalla Task list né l'IA del giro automatico.
+  - I token vengono dalle trascrizioni delle sessioni aperte da Slopper, copiati a ogni giro in `stat_uso`. Non
+    comprendono il lavoro fatto fuori da Slopper né l'IA del giro automatico.
 - **Tema della pagina**: predefinito in `config.json` → `utente.tema` (`scuro`, `chiaro`, `sistema`); il menu in alto a
   destra lo cambia solo per quel browser.
 - **Impostazioni** (`impostazioni.py`, pagina `/impostazioni`): tutto ciò che sta in `config.json`, più tipi, fasi e soglie

@@ -17,8 +17,12 @@ import subprocess
 import threading
 import time
 
+import assenze
 import db
+import filtri
+import fonti
 import ia
+import invio
 import sicurezza
 
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
@@ -27,7 +31,7 @@ ATTIVITA = "TaskDaMail"
 COPIE = 20                               # copie della configurazione precedente tenute in backup/
 PORTA = 8765
 QUANDO = {"subito": "Vale subito", "giro": "Dal prossimo giro di mail e Teams", "agente": "Dalla prossima apertura dell'agente",
-          "riavvio": "Dopo il riavvio: rilancia task.bat"}
+          "riavvio": "Dopo il riavvio: rilancia slopper.bat"}
 SEZIONI = [("tipi", "Tipi di task e fasi"), ("prelievo", "Mail e chat"), ("agente", "Agente e terminale"), ("skill", "Skill da caricare"),
            ("clienti", "Clienti"), ("ia", "IA del giro"), ("sicurezza", "Sicurezza"), ("soglie", "Pulizia e copie"),
            ("timesheet", "Timesheet"), ("generale", "Generale")]
@@ -64,6 +68,9 @@ AGENTI = {
 }
 
 
+TCODE = r"/?[A-Za-z0-9_/]{1,30}"
+
+
 class NonValido(ValueError):
     """errori: {percorso: messaggio}"""
     def __init__(self, errori):
@@ -95,7 +102,7 @@ def _voci_agente(nome, ag):
                     ("fondo", "Comando: in background, riprendi", "Come sopra, sulla stessa conversazione.")):
         v.append(_v(p + k, "agente", "comando", e, s + " Un argomento per riga; la prima riga è il programma.", base.get(k), "agente",
                     gruppo=g, segnaposto=list(SEGNAPOSTO), uno_di=["istruzione", "file"]))
-    v += [_v(p + "id_sessione", "agente", "scelta", "Identificativo della sessione", "uuid: lo sceglie la Task list e passa in {sessione}. "
+    v += [_v(p + "id_sessione", "agente", "scelta", "Identificativo della sessione", "uuid: lo sceglie Slopper e passa in {sessione}. "
              "nessuno: il programma riprende da solo l'ultima.", base.get("id_sessione", "uuid"), "agente", gruppo=g, opzioni=["uuid", "nessuno"]),
           _v(p + "env", "agente", "ambiente", "Variabili d'ambiente", "Una per riga, NOME=valore. {git_bash} diventa il percorso di bash. "
              "I valori riservati non vengono mostrati.", base.get("env", {}), "agente", gruppo=g),
@@ -115,10 +122,17 @@ def _voci_agente(nome, ag):
     return v
 
 
+def _metodo(sezione, etichetta, spiegazione, gruppo):
+    metodi = fonti.available_methods(sezione)
+    return _v(sezione + "/metodo", "prelievo", "scelta", etichetta, spiegazione, fonti.DEFAULT_METHOD[sezione], "giro", gruppo=gruppo,
+              opzioni=metodi, nomi={m: fonti.LABELS.get(m, m) for m in metodi})
+
+
 def _voci(cfg):
     agenti = cfg.get("agenti") or {}
     ricavato = ia.utente(dict(cfg, utente=dict(cfg.get("utente") or {}, nome="")))["nome"]
     v = [
+        _metodo("mail", "Come leggere la posta", "Vale per le mail ricevute e inviate. Per ora c'è solo Outlook classico installato su questo PC.", "Mail"),
         _v("mail/attivo", "prelievo", "si_no", "Leggi la posta in arrivo", "Il giro legge le mail nuove di Outlook.", True, "giro", gruppo="Mail"),
         _v("mail/caselle", "prelievo", "elenco", "Altre caselle di posta", "Oltre a quella principale di Outlook, che si legge sempre. Un indirizzo "
            "per riga, fra quelli già aperti in Outlook. Di una casella nuova si leggono i messaggi da adesso in poi.", [], "giro", gruppo="Mail",
@@ -134,6 +148,7 @@ def _voci(cfg):
            20, "giro", gruppo="Mail", min=0, max=10000, unita="KB"),
         _v("mail/inizio", "prelievo", "data_ora", "Primo giro: leggi le mail da", "Conta solo al primo giro in assoluto; poi si riparte dall'ultima "
            "mail letta.", "2026-11-23T00:00:00", "giro", gruppo="Mail"),
+        _metodo("teams", "Come leggere Teams", "Per ora c'è solo Teams aperto in un Edge nascosto, con il tuo accesso.", "Teams"),
         _v("teams/attivo", "prelievo", "si_no", "Leggi le chat di Teams", "Chat, riunioni e messaggi dei canali in cui sei menzionato.", True, "giro",
            gruppo="Teams"),
         _v("teams/account", "prelievo", "elenco", "Altri account Teams", "Oltre a quello di Windows, che si legge sempre. Un indirizzo per riga. "
@@ -198,9 +213,17 @@ def _voci(cfg):
         _v("ia/timeout_s", "ia", "intero", "Tempo massimo di risposta", "Oltre, il giro si ferma e riprova la volta dopo.", 600, "giro", min=10,
            max=3600, unita="secondi"),
 
+        _v("sicurezza/domini_ammessi", "sicurezza", "elenco", "Domini ammessi", "Mail e messaggi Teams di altri domini non arrivano all'IA né "
+           "all'archivio. * = tutti. Se fai un elenco metti anche il dominio dei colleghi; una mail inviata passa se tutti i destinatari sono "
+           "ammessi. I sottodomini sono compresi. Uno per riga.", filtri.DOMINI_AMMESSI, "giro", minimo=1,
+           regola=r"\*|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}", errore="serve * oppure un dominio, per esempio esempio.it"),
+        _v("sicurezza/parole_bloccate", "sicurezza", "elenco", "Parole bloccate", "Una mail che ne contiene una non arriva all'IA né all'archivio; "
+           "in una chat si toglie solo quel messaggio. Il controllo lo fa il programma, non l'IA. * = qualunque seguito: password* blocca anche "
+           "Password123. Una per riga.", filtri.PAROLE_BLOCCATE, "giro", regola=r"(?=(?:\W*\w){3}).+",
+           errore="servono almeno 3 lettere o cifre, altrimenti blocca quasi tutto"),
         _v("sicurezza/attivo", "sicurezza", "si_no", "Controlla le mail in arrivo", "Disattiva i link e mette in quarantena le mail sospette.", True,
            "giro", conferma_se=False, conferma="Senza questo controllo le mail sospette e i loro link arrivano all'IA e agli agenti. Procedo?"),
-        _v("sicurezza/fonti", "sicurezza", "elenco", "Fonti controllate", "mail, teams, mail-inviata. Una per riga.", ["mail"], "giro",
+        _v("sicurezza/fonti", "sicurezza", "elenco", "Fonti controllate", "mail, teams, mail-inviata. Una per riga.", sicurezza.FONTI, "giro",
            ammessi=["mail", "teams", "mail-inviata"], minimo=1),
         _v("sicurezza/domini_fidati", "sicurezza", "elenco", "Domini fidati", "Le mail con mittente e link tutti su questi domini non vengono "
            "giudicate. Il dominio della tua email aziendale è sempre compreso; quelli delle altre caselle no. Uno per riga.",
@@ -226,9 +249,61 @@ def _voci(cfg):
            "ore.", 5, min=0, max=120, unita="minuti"),
         _v("timesheet/chiamate_max_ore", "timesheet", "numero", "Riunioni lunghe da confermare", "Oltre questa durata contano solo se scegli tu il "
            "cliente.", 4, min=0.5, max=24, unita="ore"),
+        _v("timesheet/festivi", "timesheet", "elenco", "Altri giorni festivi", "Le feste nazionali ci sono già. Aggiungi il patrono o le chiusure aziendali, "
+           "come GG/MM. Una per riga.", [], regola=r"(0[1-9]|[12]\d|3[01])/(0[1-9]|1[0-2])", errore="serve GG/MM, per esempio 07/12"),
         _v("timesheet/interni", "timesheet", "elenco", "Clienti interni", "Cartelle che valgono come lavoro interno. Una per riga.", []),
         _v("timesheet/pernr", "timesheet", "testo", "Matricola", "Riportata nelle righe nuove (campo PERNR di CAT2).", "", vuoto=True, regola=r"\d{1,8}",
            errore="servono solo cifre, al massimo 8"),
+        _v("timesheet/descrizione_max", "timesheet", "intero", "Descrizione attività: lunghezza massima", "CAT2 ne accetta 35.", 35, gruppo="Descrizioni",
+           min=10, max=40, unita="caratteri"),
+        _v("timesheet/descrizione_ia", "timesheet", "si_no", "Accorcia le descrizioni con l'IA", "Con «Ricalcola ore», una volta per testo. Se spento il testo "
+           "viene solo tagliato. La descrizione scritta nella commessa ha la precedenza.", True, gruppo="Descrizioni"),
+
+        _v("assenze/attivo", "timesheet", "si_no", "Cerca ferie e permessi nelle mail inviate", "Con «Ricalcola ore». Commessa e tipo attività sono quelli "
+           "del cliente «Assenze» in Commesse per cliente.", True, gruppo="Ferie e permessi"),
+        _v("assenze/parole", "timesheet", "elenco", "Parole da cercare", "Solo le mail che ne contengono una arrivano all'IA, che ne ricava giorni e orari. "
+           "Una per riga; * vale qualsiasi seguito.", assenze.PAROLE, gruppo="Ferie e permessi", minimo=1),
+        _v("assenze/orario", "timesheet", "elenco", "Orario di lavoro", "Serve a contare le ore di un permesso senza la pausa pranzo. Un tratto per riga.",
+           assenze.ORARIO, gruppo="Ferie e permessi", minimo=1, regola=r"([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d", errore="serve HH:MM-HH:MM"),
+        _v("assenze/giorni_prima", "timesheet", "intero", "Quanto cercare indietro", "Giorni prima dell'inizio del mese: le ferie si chiedono in anticipo.",
+           assenze.GIORNI_PRIMA, gruppo="Ferie e permessi", min=0, max=365, unita="giorni"),
+
+        _v("invio/metodo", "timesheet", "scelta", "Come inviare", "Vale per le ore e per il rimborso spese. Per ora c'è solo SAP GUI.", "sapgui",
+           gruppo="Invio", opzioni=list(invio.METHODS), nomi={m: invio.LABELS.get(m, m) for m in invio.METHODS}),
+        _v("invio/connessione", "timesheet", "testo", "Collegamento SAP", "Il nome che si legge in SAP Logon. Si entra con il tuo accesso, in VPN.", "",
+           gruppo="Invio", vuoto=True),
+        _v("invio/salva", "timesheet", "si_no", "Salva le ore da solo", "Se spento Slopper compila la schermata e il salvataggio lo fai tu, dopo averla controllata.",
+           False, gruppo="Invio", conferma_se=True, conferma="I dati verranno salvati in SAP senza che tu li abbia controllati a video. Procedo?"),
+        _v("invio/solo_confermate", "timesheet", "si_no", "Invia solo le righe confermate", "Se spento parte anche ciò che è in bozza.", False, gruppo="Invio"),
+        _v("invio/transazione_ore", "timesheet", "testo", "Transazione delle ore", "Quella che apre il time sheet.", "CAT2", gruppo="Invio", regola=TCODE, errore="codice non valido"),
+        _v("invio/profilo", "timesheet", "testo", "Profilo di acquisizione", "Quello della prima schermata di CAT2; vuoto = quello proposto da SAP.", "",
+           gruppo="Invio", vuoto=True),
+        _v("invio/lstar", "timesheet", "testo", "TdA predefinito", "Per le commesse che non ne hanno uno.", "", gruppo="Invio", vuoto=True),
+        _v("invio/awart", "timesheet", "testo", "Tipo attività predefinito", "Per le commesse che non ne hanno uno.", "", gruppo="Invio", vuoto=True),
+
+        _v("invio/transazione_spese", "timesheet", "testo", "Transazione del rimborso", "Quella che apre la gestione trasferte.", "PR05", gruppo="Rimborso spese", regola=TCODE, errore="codice non valido"),
+        _v("rimborso/motivo", "timesheet", "testo", "Motivo", "Vuoto = il cliente con più ore nel mese.", "", gruppo="Rimborso spese", vuoto=True),
+        _v("rimborso/wbs", "timesheet", "testo", "Commessa delle spese", "Vuota = quella del cliente con più ore.", "", gruppo="Rimborso spese", vuoto=True),
+        _v("rimborso/localita", "timesheet", "testo", "Località", "Luogo riportato nella trasferta.", "", gruppo="Rimborso spese", vuoto=True),
+        _v("rimborso/paese", "timesheet", "testo", "Paese", "Codice di due lettere.", "IT", gruppo="Rimborso spese", vuoto=True),
+        _v("rimborso/salva", "timesheet", "si_no", "Salva il rimborso da solo", "Se spento Slopper compila la trasferta e la salvi tu in SAP.",
+           False, gruppo="Rimborso spese", conferma_se=True, conferma="La trasferta verrà salvata in SAP appena premi il tasto. Procedo?"),
+        _v("rimborso/presso_cliente", "timesheet", "si_no", "Trasferta presso il cliente", "La risposta alla domanda che SAP fa al salvataggio.", False,
+           gruppo="Rimborso spese"),
+        _v("rimborso/struttura", "timesheet", "testo", "Struttura della trasferta", "Come si legge nell'elenco che SAP apre con «Creare»; vuota = quella "
+           "proposta da SAP.", "", gruppo="Rimborso spese", vuoto=True),
+        _v("rimborso/tipo", "timesheet", "testo", "Tipo di trasferta", "Il codice del campo TTr.c.n.", "", gruppo="Rimborso spese", vuoto=True),
+        _v("rimborso/pasto_codice", "timesheet", "testo", "Codice del buono pasto", "Una riga per ogni giorno lavorato.", "BPAS", gruppo="Rimborso spese"),
+        _v("rimborso/pasto_importo", "timesheet", "numero", "Importo del buono pasto", "Per giorno; 0 se lo valorizza SAP.", 0, gruppo="Rimborso spese", min=0, max=1000, unita="€"),
+        _v("rimborso/indennita_codice", "timesheet", "testo", "Codice dell'indennità", "Una riga per ogni giorno scelto.", "INTQ", gruppo="Rimborso spese"),
+        _v("rimborso/indennita_importo", "timesheet", "numero", "Importo dell'indennità", "Per giorno.", 0, gruppo="Rimborso spese", min=0, max=1000, unita="€"),
+        _v("rimborso/max_indennita", "timesheet", "intero", "Indennità proposte al mese", "Slopper propone i primi giorni lavorati; quelli giusti li scegli tu "
+           "prima dell'invio.", 0, gruppo="Rimborso spese", min=0, max=31, unita="giorni"),
+        _v("rimborso/ore_minime", "timesheet", "numero", "Ore minime per il buono pasto", "I giorni con meno ore non vengono proposti.", 0,
+           gruppo="Rimborso spese", min=0, max=24, unita="ore"),
+        _v("rimborso/fine_settimana", "timesheet", "si_no", "Anche sabato e domenica", "Propone anche i giorni lavorati nel fine settimana.", False,
+           gruppo="Rimborso spese"),
+        _v("rimborso/divisa", "timesheet", "testo", "Divisa", "Vale per tutte le righe.", "EUR", gruppo="Rimborso spese", regola=r"[A-Z]{3}", errore="tre lettere maiuscole"),
         _v("timesheet/excel", "timesheet", "testo", "File Excel della vecchia skill", "Letto quando cambia; vuoto = non usato. ~ è la tua cartella "
            "utente.", "", vuoto=True),
         _v("timesheet/buffer", "timesheet", "testo", "File degli eventi di Claude Code", "Scritto dall'hook che registra il lavoro.", "", vuoto=True),

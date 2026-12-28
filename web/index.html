@@ -3,18 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Task list</title>
+<title>Slopper</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/web/stile.css">
 <script src="/web/comune.js"></script>
 <style>
-  #filtri { display: flex; gap: 8px; flex-wrap: wrap; }
-  #testo { flex: 1 1 260px; max-width: 420px; }
-  .ordina { display: flex; gap: 4px; margin-left: auto; } #verso { padding: 6px 10px; }
+  #testo { width: 260px; }
+  .ordina { display: none; gap: 4px; } #verso { padding: 6px 10px; }   /* da largo si ordina dalle intestazioni */
   table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--sup); border: 1px solid var(--bordo);
     border-radius: 14px; box-shadow: var(--ombra); }
-  th, td { padding: 11px 12px; border-bottom: 1px solid var(--bordo); text-align: left; vertical-align: top; }
+  th, td { padding: 11px 10px; border-bottom: 1px solid var(--bordo); text-align: left; vertical-align: top; }
   tbody tr:last-child td { border-bottom: 0; }
+  tbody tr:last-child td:first-child { border-bottom-left-radius: 13px; } tbody tr:last-child td:last-child { border-bottom-right-radius: 13px; }
+  tr.pari td { background: var(--zebra); }      /* un task si' e uno no; il dettaglio ha il colore del suo task */
   tbody tr:not(.dett):hover td { background: var(--passa); }
   tr.aperta td { border-bottom-color: transparent; }
   th { background: var(--sup2); color: var(--tenue); font-size: 12px; position: sticky; top: 0; z-index: 1; user-select: none; white-space: nowrap; }
@@ -22,17 +23,25 @@
   th:first-child { border-top-left-radius: 13px; } th:last-child { border-top-right-radius: 13px; }
   th:hover, th.ord { color: var(--testo); }
   th.ord::after { content: " ▲"; color: var(--acc); } th.ord.desc::after { content: " ▼"; }
-  .titolo { font-weight: 600; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; overflow-wrap: anywhere; }
-  .titolo:hover { color: var(--acc); } .titolo::before { content: "▸"; display: inline-block; width: 16px; color: var(--tenue); }
-  .titolo[aria-expanded=true]::before { content: "▾"; }
+  td.task { width: 60%; min-width: 300px; } .titolo { text-align: left; background: none; border: 0; padding: 0; cursor: pointer; overflow-wrap: anywhere; }
+  .titolo:hover { color: var(--acc); }
+  .piu { background: none; border: 0; padding: 0; color: var(--acc); cursor: pointer; } .piu::before { content: "▸ "; } .piu[aria-expanded=true]::before { content: "▾ "; }
   .link { background: none; border: 0; padding: 0; color: var(--acc); cursor: pointer; font-family: Consolas, monospace; text-decoration: underline; }
-  .meta { display: flex; gap: 4px 12px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--tenue); margin: 4px 0 0 16px; }
-  .meta .cod { font-family: Consolas, monospace; }
-  .cli { padding: 1px 10px; border-radius: 999px; background: var(--acc-f); color: var(--acc); }
-  .sunto { margin: 4px 0 0 16px; font-size: 13px; color: var(--tenue); max-width: 90ch; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
+  .meta { display: flex; gap: 2px 12px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--tenue); margin-top: 5px; }
+  td.cod { font-family: Consolas, monospace; color: var(--tenue); white-space: nowrap; }
+  .cli { display: inline-block; padding: 2px 10px; border-radius: 999px; background: var(--acc-f); color: var(--acc); font-size: 12px; }
+  td.note textarea { width: 220px; height: 46px; min-height: 42px; font-size: 13px; padding: 5px 8px; border-color: transparent; border-radius: 8px;
+    background: transparent; resize: vertical; scrollbar-width: thin; scrollbar-color: var(--bordo) transparent; }
+  td.note textarea:hover, td.note textarea:focus { border-color: var(--bordo); background: var(--sup); } td.note textarea.salvato { border-color: var(--ok); }
+  /* riga chiusa compatta; aprendo il task i testi si vedono per intero */
+  tr:not(.aperta) .tit { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  tr:not(.aperta) .pri .nota { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  tr:not(.aperta) td.note textarea:not(:focus) { overflow: hidden; }
+  tr.aperta td.note textarea { height: 130px; } td.el-n { white-space: nowrap; }
+  .senza-fine .fine { display: none; }          /* "Completato il" solo se c'e' qualcosa da mostrare */
   .data { white-space: nowrap; color: var(--tenue); } .chk { text-align: center; }
-  tr.fatto .titolo { text-decoration: line-through; color: var(--tenue); } .dc { color: var(--ok); font-size: 12px; }
-  .pri, .av { width: 190px; } .pri select, .av select { font-size: 12px; padding: 2px 6px; }
+  tr.fatto .titolo { text-decoration: line-through; color: var(--tenue); } td.fine { color: var(--ok); font-weight: 600; white-space: nowrap; }
+  .pri, .av { min-width: 130px; } .pri .nota, .av .nota { width: 150px; } .pri select, .av select { font-size: 12px; padding: 2px 6px; }
   .pri select { font-weight: 600; border-radius: 999px; }
   .pri select.alta { background: var(--err-f); color: var(--err); border-color: var(--err-b); }
   .pri select.media { background: var(--avv-f); color: var(--avv); border-color: var(--avv-b); }
@@ -40,11 +49,20 @@
   .pri .nota { margin-top: 4px; }
   .barra { height: 6px; border-radius: 999px; background: var(--sup2); margin: 5px 0 7px; overflow: hidden; }
   .barra i { display: block; height: 100%; border-radius: 999px; background: var(--acc); } .barra i.cento { background: var(--ok); }
-  .st { white-space: nowrap; font-size: 12px; }
+  .st { white-space: nowrap; font-size: 12px; color: var(--tenue); }
   .st b { display: inline-block; padding: 2px 10px; border-radius: 999px; font-weight: 600; background: var(--acc-f); color: var(--acc); }
   .st b.lav { background: var(--ok-f); color: var(--ok); } .st b.lav::before { content: "● "; animation: batte 1.6s ease-in-out infinite; }
   @keyframes batte { 50% { opacity: .35; } }
-  .dett td { padding: 4px 28px 18px; } .dett section { margin-top: 14px; }
+  /* il dettaglio si apre e si chiude in altezza; il contenuto compare poco dopo */
+  .dett td { padding: 0; } .dett [data-det] { padding: 4px 28px 18px; }
+  .apre { display: grid; grid-template-rows: 1fr; } .apre > div { overflow: hidden; min-width: 0; min-height: 0; }
+  .entra .apre { animation: apre .38s cubic-bezier(.22,.8,.3,1); } .entra [data-det] { animation: compare .3s ease-out .14s backwards; }
+  .entra td.note textarea { animation: allunga .38s cubic-bezier(.22,.8,.3,1); }
+  .esce .apre { animation: chiude .22s ease-in forwards; } .esce td.note textarea { animation: accorcia .22s ease-in forwards; }
+  @keyframes apre { from { grid-template-rows: 0fr; } } @keyframes chiude { to { grid-template-rows: 0fr; } }
+  @keyframes compare { from { opacity: 0; transform: translateY(-6px); } }
+  @keyframes allunga { from { height: 46px; } } @keyframes accorcia { to { height: 46px; } }
+  .dett section { margin-top: 14px; }
   h3 { font-size: 13px; font-weight: 600; margin: 0 0 5px; } h3 .nota { font-weight: 400; }
   .azioni { display: flex; gap: 8px; flex-wrap: wrap; } .azioni input { flex: 1 1 240px; max-width: 460px; }
   .dett textarea { width: 100%; max-width: 100ch; resize: vertical; display: block; } .dett .salvato { border-color: var(--ok); }
@@ -66,25 +84,21 @@
   #quar { background: var(--avv-f); border: 1px solid var(--avv-b); border-radius: 14px; padding: 10px 16px; }
   #quar > summary { color: var(--avv); font-weight: 600; } #quar .el { border-left-color: var(--avv-b); }
   #quar .nota, #quar .testa { color: var(--testo); } #quar ul { margin: 2px 0 0 18px; padding: 0; color: var(--avv); }
+  @media (max-width: 1300px) { th.note, td.note, th.el-n, td.el-n { display: none; }
+    tbody tr:last-child td.fine, .senza-fine tbody tr:last-child td.chk { border-bottom-right-radius: 13px; } }      /* restano nel dettaglio */
   @media (max-width: 900px) {                   /* ogni task diventa una scheda */
-    thead { display: none; } table, tbody { display: block; } .ordina { margin-left: 0; }
-    tbody tr { display: grid; grid-template-columns: 1fr 1fr auto; border-bottom: 1px solid var(--bordo); padding: 6px 0; }
-    tbody tr:last-child { border-bottom: 0; } tbody tr:not(.dett):hover td { background: none; } td { border: 0; padding: 5px 12px; }
-    td.task { grid-column: 1 / 3; } td.chk { grid-column: 3; grid-row: 1; } .pri, .av { width: auto; }
-    td.data { grid-column: 1; white-space: normal; } tr.aperta { border-bottom: 0; } .dett { display: block; } .dett td { display: block; padding: 4px 12px 14px; }
+    thead { display: none; } table, tbody { display: block; } .ordina { display: flex; } #testo { flex: 1 1 100%; }
+    tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--bordo); padding: 6px 0; }
+    tbody tr:last-child { border-bottom: 0; } tr.pari { background: var(--zebra); } tr.pari td, tbody tr:not(.dett):hover td { background: none; } td { border: 0; padding: 5px 12px; }
+    td.task { width: auto; grid-column: 1 / 3; grid-row: 1; min-width: 0; } td.fine:empty { display: none; } td.chk { grid-column: 3; grid-row: 1; text-align: right; } .pri, .av { min-width: 0; } .pri .nota, .av .nota { width: auto; }
+    td.data { white-space: normal; } tr.aperta { border-bottom: 0; } .dett { display: block; } .dett td { display: block; padding: 0; } .dett [data-det] { padding: 4px 12px 14px; }
   }
 </style>
 </head>
 <body>
 <nav id="nav" aria-label="Pagine"><a href="/">Task</a> <a href="/timesheet">Timesheet</a> <a href="/statistiche">Statistiche</a> <a href="/impostazioni">Impostazioni</a></nav>
 <header>
-  <h1>Task</h1><span id="conta" class="nota"></span>
-  <span id="err" class="err" role="alert"></span>
-  <span id="giro" class="nota destra" role="status"></span>
-  <button id="aggiorna" class="btn" title="Legge adesso mail e Teams, come il giro automatico">Aggiorna ora</button>
-</header>
-<main id="contenuto">
-<div id="filtri">
+  <h1>Slopper</h1>
   <input id="testo" type="search" placeholder="Cerca in contesto, cliente, prompt, note…" aria-label="Cerca">
   <select id="cliente" aria-label="Cliente"><option value="">Tutti i clienti</option></select>
   <select id="tipo" aria-label="Tipo"><option value="">Tutti i tipi</option></select>
@@ -102,18 +116,28 @@
     <option value="agente">Per stato dell'agente</option><option value="codice">Per codice</option><option value="n_elementi">Per numero di elementi</option>
     <option value="stato">Per fatto</option><option value="data_completamento">Per data di completamento</option><option value="note">Per note</option>
   </select><button id="verso" class="btn" aria-label="Inverti l'ordine" title="Inverti l'ordine">▲</button></span>
-</div>
+  <span id="err" class="err" role="alert"></span>
+  <span id="conta" class="nota destra"></span>
+  <span id="giro" class="nota" role="status"></span>
+  <button id="aggiorna" class="btn" title="Legge adesso mail e Teams, come il giro automatico">Aggiorna ora</button>
+</header>
+<main id="contenuto">
 <details id="quar" hidden><summary></summary><div id="quar-el"></div>
   <div class="nota">Link disattivati, immagini eliminate: queste mail non vanno all'IA né agli agenti.
   Per rilasciarne una: <code>python task.py quarantena --rilascia &lt;id&gt;</code> (o <code>--elimina</code>).</div></details>
 <table>
   <thead><tr>
-    <th data-k="titolo">Task</th>
-    <th data-k="percentuale">Avanzamento</th>
+    <th data-k="codice">Cod.</th>
+    <th data-k="titolo">Contesto</th>
+    <th data-k="cliente">Cliente</th>
     <th data-k="priorita">Priorità</th>
-    <th data-k="ultima">Ultimo movimento</th>
-    <th data-k="agente">Agente</th>
+    <th data-k="percentuale">Avanzamento</th>
+    <th data-k="ultima">Ultimo</th>
+    <th data-k="n_elementi" class="el-n">El.</th>
+    <th data-k="agente">Stato</th>
     <th data-k="stato">Fatto</th>
+    <th data-k="data_completamento" class="fine">Completato il</th>
+    <th data-k="note" class="note">Note</th>
   </tr></thead>
   <tbody id="righe"></tbody>
 </table>
@@ -122,6 +146,7 @@
 <script>
 let dati = [], ordK = "priorita", ordDesc = false, regole = {tipi: []};
 const aperti = new Set(), sotto = new Set(), dettagli = {}, richieste = {};      // sotto = parti richiudibili aperte
+let entra = null;      // il task appena aperto: solo lui si anima, non i ridisegni
 
 async function carica() {
   try {
@@ -135,10 +160,10 @@ async function carica() {
     if (!scrivendo()) disegna();
     for (const k of aperti) caricaDettaglio(k);
     caricaQuarantena();
-  } catch (e) { $("err").textContent = "Server non raggiungibile: lancia task.bat"; }
+  } catch (e) { $("err").textContent = "Server non raggiungibile: lancia slopper.bat"; }
 }
 
-const htmlAgente = d => d.agente ? `<b class="${d.agente === "al lavoro" ? "lav" : ""}">${esc(d.agente)}</b>` : "";
+const htmlAgente = d => d.agente ? `<b class="${d.agente === "al lavoro" ? "lav" : ""}">${esc(d.agente)}</b>` : esc(d.stato);
 const scrivendo = () => { const a = document.activeElement; return !!(a && a.closest && a.closest("#righe") && a.matches("textarea, input:not([type=checkbox]), select")); };
 const LIVELLI = ["alta", "media", "bassa"];
 const rango = d => { const i = LIVELLI.indexOf(d.priorita); return (i < 0 ? 9 : i) + (d.scadenza || "9999"); };
@@ -151,7 +176,7 @@ function htmlPriorita(d) {
   if (!d.priorita) return "";
   return `<select class="${d.priorita}" data-campo="priorita" data-cod="${esc(d.codice)}" aria-label="Priorità di ${esc(d.codice)}">
     ${LIVELLI.map(l => opz(l, l, l === d.priorita)).join("")}${d.priorita_manuale ? opz("auto", "auto (calcolata)") : ""}</select>
-    <div class="nota">${esc(d.priorita_motivo)}</div>`;
+    <div class="nota" title="${esc(d.priorita_motivo)}">${esc(d.priorita_motivo)}</div>`;
 }
 
 function htmlAvanzamento(d) {
@@ -184,7 +209,7 @@ async function caricaQuarantena() {
   if (!r.ok) return;
   const q = await r.json();
   $("quar").hidden = !q.length;
-  $("quar").querySelector("summary").textContent = `Quarantena: ${q.length} mail sospette`;
+  $("quar").querySelector("summary").textContent = `Quarantena: ${q.length} ${q.length === 1 ? "messaggio sospetto" : "messaggi sospetti"}`;
   $("quar-el").innerHTML = q.map(e => `<div class="el">
     <div class="testa">#${e.id} ${esc(e.data)} · ${esc(e.mittente)} &lt;${esc(e.email)}&gt; · ${esc(e.oggetto)}</div>
     <ul>${e.motivi.map(m => `<li>${esc(m)}</li>`).join("")}</ul>
@@ -238,7 +263,7 @@ async function caricaDettaglio(cod) {
   const r = await fetch("/api/contesti/" + encodeURIComponent(cod), {cache: "no-store"});
   if (!r.ok) return;
   dettagli[cod] = await r.json();
-  const td = document.querySelector(`td[data-det="${cod}"]`), d = trova(cod);
+  const td = document.querySelector(`#righe [data-det="${cod}"]`), d = trova(cod);
   if (td && d && !td.contains(document.activeElement)) td.innerHTML = htmlDettaglio(d);
 }
 
@@ -258,20 +283,25 @@ function disegna() {
     return ordDesc ? -r : r;
   });
   const figli = {}; for (const d of dati) if (d.padre) figli[d.padre] = (figli[d.padre] || 0) + 1;
-  $("righe").innerHTML = vis.map(d => { const ap = aperti.has(d.codice), cod = esc(d.codice), sunto = d.stato_attuale || ultimaNota(d); return `
-    <tr class="${d.stato === "completato" ? "fatto" : ""} ${ap ? "aperta" : ""}" data-riga="${cod}">
-      <td class="task"><button class="titolo" data-apri="${cod}" aria-expanded="${ap}">${esc(d.titolo)}</button>
-        <div class="meta">${d.cliente ? `<span class="cli">${esc(d.cliente)}</span>` : ""}<span>${esc(d.tipo_nome)}</span><span class="cod">${cod}</span>
-          ${d.padre ? `<span>nato da <button class="link" data-vai="${esc(d.padre)}">${esc(d.padre)}</button></span>` : ""}${figli[d.codice] ? `<span>${figli[d.codice]} ${figli[d.codice] === 1 ? "figlio" : "figli"}</span>` : ""}</div>
-        ${sunto && !ap ? `<div class="sunto" title="${esc(sunto)}">${esc(sunto)}</div>` : ""}</td>
-      <td class="av">${htmlAvanzamento(d)}</td>
+  $("righe").innerHTML = vis.map((d, i) => { const ap = aperti.has(d.codice), cod = esc(d.codice), cl = (i % 2 ? " pari" : "") + (d.codice === entra ? " entra" : ""); return `
+    <tr class="${d.stato === "completato" ? "fatto" : ""} ${ap ? "aperta" : ""}${cl}" data-riga="${cod}">
+      <td class="cod">${cod}</td>
+      <td class="task"><button class="titolo" data-apri="${cod}" tabindex="-1" title="${esc(d.titolo)}"><span class="tit">${esc(d.titolo)}</span></button>
+        <div class="meta"><button class="piu" data-apri="${cod}" aria-expanded="${ap}">Dettagli</button><span>${esc(d.tipo_nome)}</span>
+          ${d.padre ? `<span>nato da <button class="link" data-vai="${esc(d.padre)}">${esc(d.padre)}</button></span>` : ""}${figli[d.codice] ? `<span>${figli[d.codice]} ${figli[d.codice] === 1 ? "figlio" : "figli"}</span>` : ""}</div></td>
+      <td>${d.cliente ? `<span class="cli">${esc(d.cliente)}</span>` : ""}</td>
       <td class="pri">${htmlPriorita(d)}</td>
-      <td class="data">${esc(d.ultima || d.creato)}${d.data_completamento ? `<div class="dc">completato il ${esc(d.data_completamento)}</div>` : ""}</td>
+      <td class="av">${htmlAvanzamento(d)}</td>
+      <td class="data">${esc(d.ultima || d.creato)}</td>
+      <td class="nota el-n">${d.n_elementi}${d.n_allegati ? ` · ${d.n_allegati} img` : ""}</td>
       <td class="st" data-st="${cod}">${htmlAgente(d)}</td>
       <td class="chk"><input type="checkbox" data-cod="${cod}" aria-label="Fatto: ${esc(d.titolo)}" title="Fatto" ${d.stato === "completato" ? "checked" : ""}></td>
-    </tr>${ap ? `<tr class="dett"><td colspan="6" data-det="${cod}">${htmlDettaglio(d)}</td></tr>` : ""}`; }).join("") ||
-    '<tr><td colspan="6" class="nota">Nessun task con questi filtri</td></tr>';
-  $("conta").textContent = `${vis.length} di ${dati.length}`;
+      <td class="fine">${esc(d.data_completamento)}</td>
+      <td class="note"><textarea data-testo="note" data-cod="${cod}" aria-label="Note di ${cod}" placeholder="note…">${esc(d.note)}</textarea></td>
+    </tr>${ap ? `<tr class="dett${cl}"><td colspan="11"><div class="apre"><div><div data-det="${cod}">${htmlDettaglio(d)}</div></div></div></td></tr>` : ""}`; }).join("") ||
+    '<tr><td colspan="11" class="nota">Nessun task con questi filtri</td></tr>';
+  document.querySelector("table").classList.toggle("senza-fine", !vis.some(d => d.data_completamento));
+  $("conta").textContent = `${vis.length} di ${dati.length} contesti`;
   document.querySelectorAll("th").forEach(th => {
     const o = th.dataset.k === ordK;
     th.innerHTML = `<button>${th.textContent.trim()}</button>`;
@@ -291,15 +321,34 @@ async function salva(body) {
   return riga;
 }
 
-function apri(cod, solo) {
-  if (aperti.has(cod) && !solo) aperti.delete(cod); else { aperti.add(cod); caricaDettaglio(cod); }
-  disegna();
+const fuoco = cod => document.querySelector(`.piu[data-apri="${cod}"]`)?.focus();
+async function apri(cod, solo) {
+  if (aperti.has(cod)) {
+    if (!solo) return chiudi(cod);
+    caricaDettaglio(cod); return disegna();
+  }
+  aperti.add(cod);
+  const letto = caricaDettaglio(cod).catch(() => {});
+  if (!dettagli[cod]) await letto;             // si apre gia' pieno, senza salti
+  if (!aperti.has(cod)) return;                // richiuso nel frattempo
+  entra = cod; disegna(); entra = null;
 }
-function vai(cod) {
+function chiudi(cod) {
+  aperti.delete(cod);
+  const riga = document.querySelector(`tr[data-riga="${cod}"]`), dett = riga && riga.nextElementSibling;
+  if (!dett || !dett.classList.contains("dett")) return disegna();
+  for (const r of [riga, dett]) { r.classList.remove("entra"); r.classList.add("esce"); }
+  riga.querySelector(".piu").setAttribute("aria-expanded", "false");
+  setTimeout(() => {
+    if (aperti.has(cod) || scrivendo()) return;      // riaperto, o si sta scrivendo altrove: ci pensa il prossimo ridisegno
+    const f = (document.activeElement.dataset || {}).apri; disegna(); if (f) fuoco(f);
+  }, 220);
+}
+async function vai(cod) {
   const d = trova(cod); if (!d) return;
   if (!document.querySelector(`tr[data-riga="${cod}"]`)) { $("testo").value = ""; $("cliente").value = $("tipo").value = $("priorita").value = $("stato").value = ""; }
-  apri(cod, true);
-  const b = document.querySelector(`button[data-apri="${cod}"]`); if (b) { b.scrollIntoView({block: "start"}); b.focus(); }
+  await apri(cod, true);
+  const b = document.querySelector(`.piu[data-apri="${cod}"]`); if (b) { b.scrollIntoView({block: "start"}); b.focus(); }
 }
 
 $("righe").addEventListener("toggle", e => {
@@ -311,18 +360,19 @@ $("righe").addEventListener("input", e => { if (e.target.dataset.rich) richieste
 $("righe").addEventListener("focusout", async e => {
   const ta = e.target, campo = ta.dataset && ta.dataset.testo; if (!campo) return;
   const d = trova(ta.dataset.cod);
-  if (!d || (d[campo] || "") === ta.value) return;
+  if (!d || ta.value === ta.defaultValue || (d[campo] || "") === ta.value) return;      // non toccato: non sovrascrive testi arrivati nel frattempo
   try {
     await salva({codice: d.codice, [campo]: ta.value});
+    document.querySelectorAll(`[data-testo="${campo}"][data-cod="${d.codice}"]`).forEach(x => { x.defaultValue = ta.value; if (x !== document.activeElement) x.value = ta.value; });
     ta.classList.add("salvato"); setTimeout(() => ta.classList.remove("salvato"), 1200);
-    if (campo !== "note") { await caricaDettaglio(d.codice); if (!scrivendo()) { const f = document.activeElement.dataset || {}; disegna(); if (f.apri) document.querySelector(`button[data-apri="${f.apri}"]`)?.focus(); } }
+    if (campo !== "note") { await caricaDettaglio(d.codice); if (!scrivendo()) { const f = document.activeElement.dataset || {}; disegna(); if (f.apri) document.querySelector(`.piu[data-apri="${f.apri}"]`)?.focus(); } }
   } catch (err) { $("err").textContent = "Non salvato: " + err.message; }
 });
 
 $("righe").addEventListener("click", async e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.vai) return vai(b.dataset.vai);
-  if (b.dataset.apri) { apri(b.dataset.apri); document.querySelector(`button[data-apri="${b.dataset.apri}"]`)?.focus(); return; }
+  if (b.dataset.apri) { await apri(b.dataset.apri); fuoco(b.dataset.apri); return; }
   if (b.dataset.lavora) {
     const cod = b.dataset.lavora, body = {codice: cod, richiesta: richieste[cod] || ""};
     let r = await manda("/api/lavora", body);

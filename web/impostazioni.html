@@ -72,7 +72,7 @@ function controllo(v) {
   switch (v.campo) {
     case "si_no": return `<input type="checkbox" ${p} ${x ? "checked" : ""}>`;
     case "intero": case "numero": return `<input type="number" ${p} min="${v.min}" max="${v.max}" step="${v.campo === "intero" ? 1 : "any"}" value="${esc(x)}">${u}`;
-    case "scelta": return `<select ${p}>${v.opzioni.map(o => opz(o, String(o).replace(".", ","), o === x)).join("")}</select>`;
+    case "scelta": return `<select ${p}>${v.opzioni.map(o => opz(o, (v.nomi || {})[o] || String(o).replace(".", ","), o === x)).join("")}</select>`;
     case "data": return `<input type="date" ${p} value="${esc(x)}">`;
     case "data_ora": return `<input type="datetime-local" step="1" ${p} value="${esc(x)}">`;
     case "comando": case "elenco": return `<textarea ${p} spellcheck="false" rows="${Math.min(16, Math.max(3, (x || []).length + 1))}">${esc(inRighe(x))}</textarea>`;
@@ -286,7 +286,7 @@ $("salva").addEventListener("click", async () => {
   try {
     imp = await chiedi("impostazioni", {versione: imp.versione, modifiche: [...nuovi].map(([percorso, valore]) => ({percorso, valore}))});
     nuovi.clear(); $("rileggi").hidden = true;
-    avviso("Salvato" + (imp.salvato.riavvio ? ": per la porta nuova rilancia task.bat" : ""));
+    avviso("Salvato" + (imp.salvato.riavvio ? ": per la porta nuova rilancia slopper.bat" : ""));
   } catch (e) {
     $("esito").textContent = e.message; $("rileggi").hidden = !(e.dati || {}).conflitto;
     for (const [p, m] of Object.entries((e.dati || {}).errori || {})) errori.set(p, m);

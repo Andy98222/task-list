@@ -32,13 +32,15 @@ try { $mio = $ns.CurrentUser.AddressEntry.GetExchangeUser().PrimarySmtpAddress }
 if (-not $mio) { $mio = $Me }
 $tuttiMiei = @($mio, $Casella) + ($Miei -split '\|') | Where-Object { $_ }
 
-function Test-SoloAMe($m) {                 # promemoria a se stesso: arriva gia' dalla posta in arrivo
+function Get-Destinatari($m) {
     foreach ($r in $m.Recipients) {
         $a = $r.Address
-        try { $u = $r.AddressEntry.GetExchangeUser(); if ($u) { $a = $u.PrimarySmtpAddress } } catch {}
-        if ($tuttiMiei -notcontains $a) { return $false }
+        if ($a -notlike '*@*') {            # indirizzo interno di Exchange: persona o lista
+            try { $a = $r.PropertyAccessor.GetProperty('http://schemas.microsoft.com/mapi/proptag/0x39FE001E') } catch {}
+        }
+        try { $u = $r.AddressEntry.GetExchangeUser(); if ($u -and $u.PrimarySmtpAddress) { $a = $u.PrimarySmtpAddress } } catch {}
+        [string]$a
     }
-    return $true
 }
 
 $dataDa = [datetime]::Parse($Da, $inv)
@@ -59,12 +61,15 @@ foreach ($m in $scelte) {
         if ($p -gt $quando) { $quando = $p }
     } catch {}                              # proprieta' assente: invio normale
     if ($quando -gt $adesso) { $programmate++; continue }
-    if ($quando -lt $dataDa -or (Test-SoloAMe $m)) { continue }
+    if ($quando -lt $dataDa) { continue }
+    $dest = @(Get-Destinatari $m)
+    if (-not ($dest | Where-Object { $tuttiMiei -notcontains $_ })) { continue }     # promemoria a se stesso: arriva gia' dalla posta in arrivo
     $res.Add([ordered]@{
         id       = $m.EntryID
         data_iso = $quando.ToString('yyyy-MM-ddTHH:mm:ss')
         mittente = [string]$m.SenderName
         a        = [string]$m.To
+        destinatari = $dest
         oggetto  = [string]$m.Subject
         corpo    = [string]$m.Body
     })

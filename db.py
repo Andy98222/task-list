@@ -1,4 +1,4 @@
-"""Archivio della Task list: contesti -> elementi -> allegati (SQLite, solo libreria standard)."""
+"""Archivio di Slopper: contesti -> elementi -> allegati (SQLite, solo libreria standard)."""
 import contextlib
 import datetime as dt
 import hashlib
@@ -257,7 +257,7 @@ def versione_regole(con):
 def usi_regole(con):
     """{tipo: {fase: quanti task}}, compresi i completati."""
     r, out = regole(con), {}
-    for c in con.execute("SELECT stato,tipo,fase,fase_tipo FROM contesti"):
+    for c in con.execute("SELECT stato,tipo,fase,fase_tipo FROM contesti WHERE tipo<>?", (avanzamento.TECNICO,)):
         f = avanzamento.fase_di(dict(c), r)
         t = out.setdefault(c["tipo"], {})
         t[f] = t.get(f, 0) + 1
@@ -528,8 +528,8 @@ def lista(con, stato="aperto", cliente=None, cerca=None):
     q = ("SELECT c.*, (SELECT COUNT(*) FROM elementi e WHERE e.contesto_id=c.id) AS n_elementi, "
          "(SELECT MAX(e.data) FROM elementi e WHERE e.contesto_id=c.id) AS ultima, "
          "(SELECT COUNT(*) FROM allegati a JOIN elementi e ON a.elemento_id=e.id "
-         " WHERE e.contesto_id=c.id) AS n_allegati FROM contesti c WHERE 1=1")
-    par = []
+         " WHERE e.contesto_id=c.id) AS n_allegati FROM contesti c WHERE c.tipo<>?")
+    par = [avanzamento.TECNICO]
     if stato in ("aperto", "completato"):
         q += " AND c.stato=?"
         par.append(stato)
@@ -568,8 +568,8 @@ def candidati(con, giorni_chiusi=30, oggi=None):
     oggi = oggi or dt.date.today().isoformat()
     limite = (dt.date.fromisoformat(oggi) - dt.timedelta(days=giorni_chiusi)).isoformat()
     return [dict(r) for r in con.execute(
-        "SELECT * FROM contesti WHERE stato='aperto' OR data_completamento>=? ORDER BY aggiornato DESC",
-        (limite,))]
+        "SELECT * FROM contesti WHERE tipo<>? AND (stato='aperto' OR data_completamento>=?) ORDER BY aggiornato DESC",
+        (avanzamento.TECNICO, limite))]
 
 
 # ---------- elementi e allegati ----------

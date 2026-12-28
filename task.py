@@ -1,4 +1,4 @@
-"""Riga di comando della Task list (per l'utente e per qualsiasi agente IA). Istruzioni: AGENTI.md.
+"""Riga di comando di Slopper (per l'utente e per qualsiasi agente IA). Istruzioni: AGENTI.md.
 
   python task.py lista [--stato aperto|attivo|completato|tutti] [--cliente X] [--cerca testo]
   python task.py mostra <rif>
@@ -45,6 +45,7 @@ import avanzamento
 import db
 import dispatcher
 import ia
+import organizza
 import processi
 import raggruppa
 import timesheet
@@ -128,11 +129,44 @@ def _rigenera(con, cod, elementi_nuovi, cfg, cartella):
     db.applica_segnali(con, cod, t.get("segnali"))
 
 
+def _organizza(args, cartella, dbpath):
+    try:
+        if args.cosa == "verifica":              # dura minuti: niente archivio aperto
+            if not args.cliente:
+                raise SystemExit("serve --cliente")
+            return print(organizza.verifica(args.mese, args.cliente, args.domanda, cartella, dbpath))
+        if args.cosa == "apri":
+            r = organizza.apri(args.mese, args.domanda, cartella, dbpath)
+            return print("Agente già aperto" if r.get("gia_aperto") else "Agente avviato: " + r["codice"])
+        with db.apri(dbpath) as con:
+            if args.cosa == "mostra":
+                print(organizza.mostra(con, args.mese, cartella))
+            elif args.cosa == "azzera":
+                r = organizza.azzera(con, args.mese, args.prova)
+                print("%s: %d righe, %g ore" % ("PROVA, niente è stato scritto" if args.prova else "Mese azzerato", r["righe"], r["ore"]))
+                for x in r["inviate"]:
+                    print("  resta in SAP: %(giorno)s %(cliente)s %(commessa)s %(ore)g ore" % x)
+            elif args.cosa == "annulla":
+                r = organizza.annulla(con, args.mese, cartella)
+                print("Righe rimesse com'erano: %d; lasciate perché cambiate dopo: %d" % (r["annullate"], r["lasciate"]))
+            else:
+                if not args.file:
+                    raise SystemExit("serve --file con l'elenco JSON delle modifiche")
+                with open(args.file, encoding="utf-8-sig") as f:
+                    r = organizza.applica(con, args.mese, json.load(f), cartella, args.prova, args.forza)
+                print("PROVA, niente è stato scritto" if args.prova else "Modifiche scritte")
+                for g, (prima, dopo) in r["giorni"].items():
+                    print("  %s  %g -> %g ore" % (g, prima, dopo))
+                print("Totale del mese: %g -> %g ore" % (r["prima"], r["dopo"]))
+    except (ValueError, LookupError, OSError) as e:
+        raise SystemExit("Errore: %s" % e)
+
+
 def main(argv=None, cartella=CARTELLA, dbpath=None):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     dbpath = dbpath or db.percorso(cartella)
-    ap = argparse.ArgumentParser(description="Task list")
+    ap = argparse.ArgumentParser(description="Slopper")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("lista")
     p.add_argument("--stato", default="aperto", choices=["aperto", "attivo", "completato", "tutti"])
@@ -218,12 +252,22 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
     g.add_argument("--elimina", type=int, metavar="ID")
     p = sub.add_parser("timesheet")
     p.add_argument("--recupera", nargs=2, metavar=("DAL", "AL"))
+    p = sub.add_parser("organizza", help="ore del timesheet interno: usato dall'agente di «Organizza ore con IA»")
+    p.add_argument("cosa", choices=["mostra", "applica", "azzera", "annulla", "verifica", "apri"])
+    p.add_argument("mese", help="AAAA-MM")
+    p.add_argument("--file", help="applica: JSON con le modifiche")
+    p.add_argument("--prova", action="store_true", help="applica e azzera: controlla senza scrivere")
+    p.add_argument("--forza", action="store_true", help="applica: ammette straordinari, festivi e giorni gia' inviati")
+    p.add_argument("--cliente", help="verifica: cliente da interrogare in sola lettura")
+    p.add_argument("--domanda", default="")
     p = sub.add_parser("pulisci")
     p.add_argument("--giorni", type=int, default=60)
     p = sub.add_parser("esporta")
     p.add_argument("--out", default=os.path.join(cartella, "contesti.csv"))
     args = ap.parse_args(argv)
     oggi = dt.date.today().isoformat()
+    if args.cmd == "organizza":
+        return _organizza(args, cartella, dbpath)
 
     with db.apri(dbpath) as con:
         if args.cmd == "lista":

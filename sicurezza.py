@@ -26,6 +26,7 @@ URL_RE = re.compile(r"\b(?:https?|ftp)://[^\s<>\"'\]\)]+", re.I)
 SAFELINKS_RE = re.compile(r"\.safelinks\.protection\.outlook\.com$", re.I)
 DOMINI_FIDATI = ["microsoft.com", "office.com", "office365.com", "sharepoint.com", "microsoftonline.com",
                  "sap.com"]
+FONTI = ["mail", "teams"]
 
 
 # ---------- link ----------
@@ -96,7 +97,7 @@ class ValutatoreIA:
         email = (e.get("email") or "").lower()
         links = link_di(e.get("testo"))
         estranei = [u for u in links if not _fidato(dominio(u), self.fidati)]
-        return {"n": i, "mittente": e.get("mittente", ""), "email": email,
+        return {"n": i, "fonte": e.get("fonte", "mail"), "mittente": e.get("mittente", ""), "email": email,
                 "dominio_mittente": email.rpartition("@")[2],
                 "oggetto": e.get("oggetto", ""),
                 "link": [disattiva(u) for u in estranei[:self.max_link]],
@@ -104,7 +105,10 @@ class ValutatoreIA:
                 "estratto": disattiva((e.get("testo") or "")[:self.estratto])}
 
     def da_valutare(self, e):
-        """Si salta la chiamata quando mittente e link stanno tutti su domini fidati."""
+        """Si salta la chiamata quando mittente e link stanno tutti su domini fidati. Di una chat, che non ha un indirizzo,
+        contano solo i link."""
+        if e.get("fonte") == "teams":
+            return any(not _fidato(dominio(u), self.fidati) for u in link_di(e.get("testo")))
         dom = (e.get("email") or "").lower().rpartition("@")[2]
         return not (dom and _fidato(dom, self.fidati)
                     and all(_fidato(dominio(u), self.fidati) for u in link_di(e.get("testo"))))
@@ -164,7 +168,7 @@ def filtra(elementi, cfg, cartella=CARTELLA, esegui=None, vals=None):
     s = cfg.get("sicurezza") or {}
     if s.get("attivo", True) is False:
         return elementi, []
-    fonti = set(s.get("fonti", ["mail"]))
+    fonti = set(s.get("fonti", FONTI))
     controllati = [e for e in elementi if e.get("fonte") in fonti]
     motivi = {}
     if controllati:
@@ -176,6 +180,8 @@ def filtra(elementi, cfg, cartella=CARTELLA, esegui=None, vals=None):
         if e.get("fonte") in fonti:
             e = dict(e, testo=disattiva(e.get("testo")), oggetto=disattiva(e.get("oggetto")),
                      _orig=id(e))
+            if e.get("messaggi"):
+                e["messaggi"] = [dict(m, testo=disattiva(m["testo"])) for m in e["messaggi"]]
         m = motivi.get(e.pop("_orig", id(e)))
         (sospetti if m else puliti).append(dict(e, motivi=m) if m else e)
     return puliti, sospetti

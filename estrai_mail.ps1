@@ -22,7 +22,9 @@ function Get-SmtpMittente($m) {
     try {
         if ($m.SenderEmailType -eq 'EX') {
             $u = $m.Sender.GetExchangeUser()
-            if ($u) { return $u.PrimarySmtpAddress }
+            if ($u -and $u.PrimarySmtpAddress) { return $u.PrimarySmtpAddress }
+            $s = $m.PropertyAccessor.GetProperty('http://schemas.microsoft.com/mapi/proptag/0x5D01001F')   # contatti esterni della rubrica
+            if ($s) { return $s }
         }
     } catch {}
     return $m.SenderEmailAddress

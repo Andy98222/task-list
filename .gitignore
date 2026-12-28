@@ -1,15 +1,22 @@
-# dati personali e di lavoro: restano sul PC
+# Dati e collegamenti personali: non vanno mai in un repository
 config.json
-task.db
-task.db-*
 accessi.json
-aggiorna.log
 allegati/
 sessioni/
-archivio/
 backup/
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.csv
+*.xlsx
+giro.lock
+node_modules/
+__pycache__/
+task.db
+task.db-*
+aggiorna.log
+archivio/
 profilo-teams/
 *.tmp
-__pycache__/
-node_modules/
 package-lock.json

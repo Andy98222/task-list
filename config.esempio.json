@@ -1,23 +1,19 @@
 {
   "_nota": "Testata comune a tutti i clienti. 'ia' = IA del giro automatico (classifica e raggruppa). 'agenti' = come aprire/riprendere un agente nella cartella del cliente; segnaposto: {sessione} {nome} {istruzione} {file} {dir_tasklist} {cartella} {codice}.",
   "utente": {
-    "nome": "Nome Cognome",
-    "email": "nome.cognome@azienda.it",
-    "ruolo": "consulente/sviluppatore SAP ABAP",
-    "azienda": "La tua azienda",
+    "email": "",
+    "ruolo": "consulente/sviluppatore SAP",
+    "azienda": "",
     "tema": "sistema",
-    "clienti_extra": [
-      "Interno"
-    ],
-    "_nota": "clienti_extra: clienti senza cartella sotto la radice (es. attività interne)."
+    "clienti_extra": []
   },
   "clienti_radice": "..",
   "timesheet": {
-    "_nota": "Facoltativo: ore della pagina Timesheet. buffer = eventi di Claude Code (JSONL con ts, evento, sessione, cwd scritto da un hook); excel = file con i tab Accorpato, WBS e Log da importare; dal = primo giorno calcolato (senza: il primo del mese corrente); interni = nomi di cartelle o clienti che sono lavoro interno; pernr = matricola CAT2.",
     "excel": "",
     "buffer": "~/.claude/timesheet-buffer.jsonl",
+    "dal": "",
     "ore_giorno": 8,
-    "interni": ["Interno"],
+    "interni": [],
     "pernr": ""
   },
   "cartella_dati": "%LOCALAPPDATA%\\task-mail",
@@ -45,8 +41,6 @@
         "{sessione}",
         "-n",
         "{nome}",
-        "--remote-control",
-        "{nome}",
         "{istruzione}",
         "--add-dir",
         "{dir_tasklist}"
@@ -55,8 +49,6 @@
         "claude",
         "--resume",
         "{sessione}",
-        "--remote-control",
-        "{nome}",
         "{istruzione}",
         "--add-dir",
         "{dir_tasklist}"
@@ -84,7 +76,7 @@
       "env": {
         "CLAUDE_CODE_GIT_BASH_PATH": "{git_bash}"
       },
-      "_nota": "--add-dir accetta piu' cartelle: va DOPO l'istruzione. --remote-control {nome}: la sessione si controlla anche da claude.ai/code o dall'app Claude (togli le due voci per disattivarlo)",
+      "_nota": "--add-dir accetta piu' cartelle: va DOPO l'istruzione.",
       "sola_lettura": {
         "opzione": "--disallowedTools",
         "strumenti": [
@@ -102,24 +94,8 @@
         "_nota": "strumenti negati durante `task.py verifica` (lettura dello stato in SAP)"
       },
       "skill": {
-        "_nota": "ESEMPIO: metti i nomi delle tue skill. quando: mcp_env = variabile presente nel .mcp.json del cliente, mcp_server = nome del server, testo = titolo e richiesta (espressioni regolari); valgono tutte, {} = sempre. verifica: true = anche durante `task.py verifica`. Quelle non installate ma presenti in un marketplace vengono segnalate col comando, le altre si ignorano.",
-        "regole": [
-          {
-            "nome": "login-sso",
-            "perche": "login SSO e rinnovo dei cookie SAP",
-            "quando": {
-              "mcp_env": "SAP_COOKIE_FILE"
-            },
-            "verifica": true
-          },
-          {
-            "nome": "sviluppo-abap",
-            "perche": "guida dello sviluppo ABAP",
-            "quando": {
-              "testo": "svilupp|corregg|correzion|implement|refactor"
-            }
-          }
-        ]
+        "_nota": "Skill da caricare all'avvio, se servono al contesto. quando: mcp_env = variabile presente nel .mcp.json del cliente, mcp_server = nome del server, testo = titolo e richiesta (espressioni regolari); valgono tutte, {} = sempre. verifica: true = anche durante `task.py verifica`. Quelle non installate vengono segnalate col comando.",
+        "regole": []
       }
     },
     "codex": {
@@ -178,15 +154,7 @@
     }
   },
   "clienti": {
-    "_nota": "Facoltativo: forza cartella e avvio di un cliente. Valore stringa = cartella relativa a clienti_radice; oggetto = {cartella, avvio: bat|diretto, bat}. I clienti non elencati si scoprono da soli e finiscono in accessi.json.",
-    "ClienteA": {
-      "cartella": "ClienteA/progetto-ai"
-    },
-    "ClienteB": {
-      "cartella": "ClienteB/progetto-ai",
-      "avvio": "bat",
-      "bat": "start-claude.bat"
-    }
+    "_nota": "Facoltativo: forza cartella e avvio di un cliente. Valore stringa = cartella relativa a clienti_radice; oggetto = {cartella, avvio: bat|diretto, bat}. I clienti non elencati si scoprono da soli e finiscono in accessi.json."
   },
   "ia": {
     "tipo": "cli",
@@ -244,27 +212,25 @@
     }
   },
   "mail": {
+    "metodo": "outlook",
     "attivo": true,
-    "inizio": "2026-01-01T00:00:00",
+    "inizio": "",
     "immagini_min_kb": 20,
     "inviate": true
   },
   "teams": {
+    "metodo": "browser",
     "attivo": true,
     "max_conversazioni": 50,
     "giorni_primo_giro": 2,
-    "riunioni": true,
-    "canali_solo_menzioni": true
+    "riunioni": true
   },
-  "lotto": 10,
-  "testo_max": 3000,
-  "giorni_contesti_chiusi": 30,
-  "giorni_archivio": 60,
   "sicurezza": {
     "_nota": "Mail sospette in quarantena (task.py quarantena). valutatori: elenco astratto, basta che uno segnali; tipi disponibili: ia (l'IA giudica domini di mittente e link, senza aprirli; 'ia' facoltativa per usarne una diversa). I link delle fonti controllate diventano hxxps://dominio[.]it. Se un valutatore fallisce il giro non scrive e riprova.",
     "attivo": true,
     "fonti": [
-      "mail"
+      "mail",
+      "teams"
     ],
     "valutatori": [
       {
@@ -277,8 +243,19 @@
       "office365.com",
       "sharepoint.com",
       "microsoftonline.com",
-      "sap.com",
-      "azienda.it"
+      "sap.com"
+    ],
+    "domini_ammessi": [
+      "*"
+    ],
+    "parole_bloccate": [
+      "password*",
+      "passwd*",
+      "pwd*"
     ]
-  }
+  },
+  "lotto": 10,
+  "testo_max": 3000,
+  "giorni_contesti_chiusi": 30,
+  "giorni_archivio": 60
 }

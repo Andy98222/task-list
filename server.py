@@ -1,4 +1,4 @@
-"""Server locale per le pagine della Task list: http://127.0.0.1:8765/ (la porta e' in config.json > porta).
+"""Server locale per le pagine di Slopper: http://127.0.0.1:8765/ (la porta e' in config.json > porta).
 
 Risponde solo a questo PC e solo alle proprie pagine: un sito aperto nel browser non puo' ne' leggere ne' scrivere. Le
 scritture che cambiano comandi, regole e pianificazione chiedono anche il token che sta nella pagina Impostazioni."""
@@ -21,6 +21,8 @@ import db
 import dispatcher
 import ia
 import impostazioni
+import invio
+import organizza
 import processi
 import statistiche
 import timesheet
@@ -30,12 +32,12 @@ PORTA = impostazioni.PORTA               # predefinita
 PAGINE = {(): "index.html", ("index.html",): "index.html", ("timesheet",): "timesheet.html", ("statistiche",): "statistiche.html",
           ("impostazioni",): "impostazioni.html"}
 RISORSE = {"stile.css": "text/css; charset=utf-8", "comune.js": "text/javascript; charset=utf-8"}
-PROTETTE = ("/api/impostazioni", "/api/regole", "/api/pianificazione")
+PROTETTE = ("/api/impostazioni", "/api/regole", "/api/pianificazione", "/api/invio/ore", "/api/invio/spese")
 MAX_CORPO = 5_000_000
 
 
 class Rifiutata(Exception):
-    """Richiesta non partita dalle pagine della Task list."""
+    """Richiesta non partita dalle pagine di Slopper."""
 
 
 def porta(cartella=CARTELLA):
@@ -71,10 +73,14 @@ def _avvia_giro():
                             creationflags=ia.NO_WINDOW)
 
 
-def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_giro, pianificazione=None):
-    """pianificazione: (leggi, imposta) dell'attivita' di Windows; i test ne passano una finta."""
+def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_giro, pianificazione=None, manda=invio.esegui,
+                organizza_ore=organizza.apri):
+    """pianificazione: (leggi, imposta) dell'attivita' di Windows; i test ne passano una finta, come `manda` che scrive in SAP
+    e `organizza_ore` che apre l'agente del timesheet."""
     leggi_pian, imposta_pian = pianificazione or (impostazioni.leggi_pianificazione, impostazioni.imposta_pianificazione)
-    token = secrets.token_urlsafe(32)        # nuovo a ogni avvio
+    un_invio = threading.Lock()
+    # nuovi a ogni avvio; la pagina Timesheet ha il suo, che vale solo per l'invio
+    gettoni = {p: secrets.token_urlsafe(32) for p in ("impostazioni.html", "timesheet.html")}
     dbpath = dbpath or db.percorso(cartella)
     radice_all = os.path.realpath(os.path.join(cartella, "allegati"))
 
@@ -111,11 +117,12 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
             origine = self.headers.get("Origin")
             protetta = urllib.parse.urlparse(self.path).path in PROTETTE
             if (origine is None and protetta) or (origine is not None and origine.lower() not in ["http://" + h for h in nostri]):
-                raise Rifiutata("richiesta non ammessa: non arriva dalle pagine della Task list")
+                raise Rifiutata("richiesta non ammessa: non arriva dalle pagine di Slopper")
             if protetta:
+                gettone = gettoni["timesheet.html" if urllib.parse.urlparse(self.path).path.startswith("/api/invio/") else "impostazioni.html"]
                 if self.headers.get_content_type() != "application/json":
                     raise Rifiutata("richiesta non ammessa: formato diverso da JSON")
-                if not hmac.compare_digest(self.headers.get("X-Token", "").encode("utf-8", "replace"), token.encode()):
+                if not hmac.compare_digest(self.headers.get("X-Token", "").encode("utf-8", "replace"), gettone.encode()):
                     raise Rifiutata("pagina non più valida (il server è stato riavviato): ricaricala e ripeti le modifiche")
 
         def _corpo(self):
@@ -146,7 +153,7 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
             try:
                 if tuple(parti) in PAGINE:
                     nome = PAGINE[tuple(parti)]
-                    return self._invia(200, pagina(cartella, nome, token if nome == "impostazioni.html" else ""), "text/html; charset=utf-8")
+                    return self._invia(200, pagina(cartella, nome, gettoni.get(nome, "")), "text/html; charset=utf-8")
                 if len(parti) == 2 and parti[0] == "web" and parti[1] in RISORSE:
                     with open(os.path.join(CARTELLA, "web", parti[1]), "rb") as f:
                         return self._invia(200, f.read(), RISORSE[parti[1]])
@@ -161,6 +168,8 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
                     m = urllib.parse.parse_qs(u.query).get("mese", [dt.date.today().strftime("%Y-%m")])[0]
                     with db.apri(dbpath) as con:
                         return self._json(200, timesheet.mese(con, m, cartella))
+                if parti[:2] == ["api", "invio"] and len(parti) == 3:
+                    return self._anteprima(parti[2], urllib.parse.parse_qs(u.query))
                 if parti == ["api", "statistiche"]:
                     return self._statistiche(urllib.parse.parse_qs(u.query))
                 if parti == ["api", "quarantena"]:
@@ -275,6 +284,8 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
                         raise ValueError("elenco delle modifiche mancante")
                     ris = impostazioni.salva(cartella, body["modifiche"], str(body.get("versione") or ""))
                     return self._json(200, dict(impostazioni.leggi(cartella), salvato=ris))
+                if cosa in ("ore", "spese"):
+                    return self._json(200, self._manda(cosa, body))
                 if cosa == "regole":
                     with db.apri(dbpath) as con:
                         prima = json.dumps(db.regole(con), ensure_ascii=False, indent=1).encode("utf-8")
@@ -309,12 +320,65 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
                 return self._json(400, {"errore": str(e)})
             self._json(200, dict(r, avviso=avviso))
 
+        def _anteprima(self, cosa, q):
+            """Cosa partirebbe: la pagina lo mostra prima dell'invio."""
+            try:
+                cfg = ia.config(cartella)
+                with db.apri(dbpath) as con:
+                    if cosa == "ore":
+                        ris = invio.prepara_ore(con, q.get("giorno", [""])[0], cfg)
+                    elif cosa == "spese":
+                        ris = invio.prepara_spese(con, q.get("mese", [""])[0], cfg)
+                    else:
+                        return self._json(404, {"errore": "non trovato"})
+                c = cfg.get("invio") or {}
+                self._json(200, dict(ris, salva=invio.salva_da_solo(cosa, cfg), connessione=c.get("connessione") or ""))
+            except ValueError as e:
+                self._json(400, {"errore": str(e)})
+
+        def _manda(self, cosa, body):
+            if not un_invio.acquire(blocking=False):
+                raise ValueError("un altro invio è in corso")
+            try:
+                cfg = ia.config(cartella)
+                if cosa == "spese":
+                    return manda("spese", invio.trasferta(body, cfg), cfg)
+                with db.apri(dbpath) as con:
+                    dati = invio.prepara_ore(con, body.get("giorno"), cfg)
+                if not dati["righe"]:
+                    raise ValueError("nessuna riga da inviare in questa settimana")
+                ris = manda("ore", dati, cfg)
+                ids = ris.get("id_presenti", []) + (ris.get("id_scritte", []) if ris.get("salvato") else [])
+                with db.apri(dbpath) as con:
+                    timesheet.segna_inviate(con, ids)
+                return ris
+            finally:
+                un_invio.release()
+
         def _timesheet(self, cosa):
             try:
                 body = self._corpo()
+                if cosa == "sincronizza":            # legge mail e chiama l'IA: fuori dalla transazione
+                    return self._json(200, timesheet.ricalcola(dbpath, str(body.get("mese") or ""), cartella))
+                if cosa == "organizza":              # apre una finestra: fuori dalla transazione
+                    return self._json(200, organizza_ore(str(body.get("mese") or ""), str(body.get("richiesta") or ""), cartella, dbpath))
                 with db.apri(dbpath) as con:
-                    if cosa == "righe":
+                    if cosa == "modifiche":              # API per agenti e skill: solo il timesheet interno, mai SAP
+                        m = str(body.get("mese") or "")
+                        ris = organizza.annulla(con, m, cartella) if body.get("annulla") is True else organizza.applica(
+                            con, m, body.get("modifiche"), cartella, prova=body.get("prova") is True, forza=body.get("forza") is True)
+                    elif cosa == "azzera":
+                        ris = organizza.azzera(con, str(body.get("mese") or ""), prova=body.get("prova") is True)
+                    elif cosa == "righe":
                         ris = timesheet.salva_riga(con, body)
+                    elif cosa == "inviate":              # le ha salvate l'utente in SAP
+                        ris = {"segnate": timesheet.segna_inviate(con, list(body["ids"]))}
+                    elif cosa == "ridistribuisci":
+                        m = str(body.get("mese") or "")
+                        ris = {"annullate": timesheet.annulla_ridistribuzione(con, m)}
+                        timesheet.sincronizza(con, cartella)          # si parte sempre dalle ore calcolate adesso
+                        if not body.get("annulla"):
+                            ris = timesheet.ridistribuisci(con, m, cartella)
                     elif cosa == "commesse" and body.get("elimina"):
                         timesheet.elimina_commessa(con, body["id"])
                         ris = {}
@@ -322,8 +386,6 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
                         ris = timesheet.salva_commessa(con, body)
                     elif cosa == "chiamate":
                         timesheet.assegna_chiamata(con, str(body["rif"]), str(body.get("cliente") or ""))
-                        ris = {"aggiornate": timesheet.sincronizza(con, cartella)}
-                    elif cosa == "sincronizza":
                         ris = {"aggiornate": timesheet.sincronizza(con, cartella)}
                     else:
                         return self._json(404, {"errore": "non trovato"})
@@ -340,7 +402,7 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
 
 
 def assicura():
-    """Per task.bat: exit 0 se il server in esecuzione e' aggiornato, 1 se va avviato (fermando quello vecchio).
+    """Per slopper.bat: exit 0 se il server in esecuzione e' aggiornato, 1 se va avviato (fermando quello vecchio).
     A server fermo sposta l'archivio, se config.json > cartella_dati lo chiede."""
     if _server_aggiornato() and db.percorso() == (db._nuovo(CARTELLA) or db.percorso()):
         return 0
@@ -387,7 +449,7 @@ def _ferma_server():
 if __name__ == "__main__":
     if "--assicura" in sys.argv:
         sys.exit(assicura())
-    if "--indirizzo" in sys.argv:        # per task.bat
+    if "--indirizzo" in sys.argv:        # per slopper.bat
         print("http://127.0.0.1:%d/" % porta())
         sys.exit(0)
     _porta = porta()

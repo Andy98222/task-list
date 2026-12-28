@@ -1,7 +1,7 @@
 """Statistiche dell'app: tempi di chiusura dei task e token spesi dai loro agenti (pagina /statistiche).
 
-I token si leggono dalle trascrizioni di Claude Code delle sessioni aperte dalla Task list (tabella `sessioni`) e si
-copiano in `stat_uso`, perche' Claude Code dopo un po' cancella le trascrizioni. Il lavoro fatto fuori dalla Task list
+I token si leggono dalle trascrizioni di Claude Code delle sessioni aperte da Slopper (tabella `sessioni`) e si
+copiano in `stat_uso`, perche' Claude Code dopo un po' cancella le trascrizioni. Il lavoro fatto fuori da Slopper
 non ha un task e non si conta."""
 import datetime as dt
 import glob
@@ -9,6 +9,7 @@ import json
 import os
 import statistics
 
+import avanzamento
 import db
 import ia
 
@@ -100,9 +101,9 @@ def _giorni(t):
 def _task(con):
     """Task presenti e, senza testi, quelli gia' eliminati dalla pulizia."""
     return [dict(r) for r in con.execute(
-        "SELECT codice, cliente, titolo, substr(creato,1,10) AS creato, data_completamento AS chiuso FROM contesti "
+        "SELECT codice, cliente, titolo, substr(creato,1,10) AS creato, data_completamento AS chiuso FROM contesti WHERE tipo<>? "
         "UNION ALL SELECT codice, cliente, '', creato, data_completamento FROM stat_archivio "
-        "WHERE codice NOT IN (SELECT codice FROM contesti)")]
+        "WHERE codice NOT IN (SELECT codice FROM contesti)", (avanzamento.TECNICO,))]
 
 
 def _serie(dal, al):
