@@ -111,6 +111,7 @@
   </select><button id="verso" class="btn" aria-label="Inverti l'ordine" title="Inverti l'ordine">▲</button></span>
   <span id="err" class="err" role="alert"></span>
   <span id="conta" class="nota destra"></span>
+  <button id="ricarica" class="btn piccolo" aria-label="Ricarica i dati della griglia" title="Ricarica i dati della griglia (senza leggere mail e Teams)">↻</button>
   <span id="giro" class="nota" role="status"></span>
   <button id="aggiorna" class="btn" title="Legge adesso mail e Teams, come il giro automatico">Aggiorna ora</button>
 </header>
@@ -434,6 +435,11 @@ async function statoGiro(metodo = "GET") {
   if (finito && !scrivendo()) carica();
 }
 $("aggiorna").addEventListener("click", () => statoGiro("POST"));
+$("ricarica").addEventListener("click", async () => {
+  $("ricarica").disabled = true;
+  await Promise.all([carica(), new Promise(r => setTimeout(r, 300))]);      // il minimo perche' si veda che ha lavorato
+  $("ricarica").disabled = false;
+});
 statoGiro();
 carica();
 // ricarica ogni 60 s, ma non mentre scrivi

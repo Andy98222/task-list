@@ -226,7 +226,8 @@
       "csv",
       "txt",
       "json",
-      "xml"
+      "xml",
+      "html"
     ],
     "max_mb": 20
   },

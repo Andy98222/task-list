@@ -31,9 +31,11 @@ Pagine: `slopper.bat` → http://127.0.0.1:8765 (Task, Timesheet, Statistiche, I
 | **decisione dell'utente** (vale più di prompt e note) | `python task.py decidi <rif> "testo"` (`--sostituisci` se annulla le precedenti) |
 | nuovo contesto a mano | `python task.py aggiungi --task "..." --cliente ClienteA [--prompt "..."] [--tipo trasporto] [--priorita alta] [--nato-da <rif>]` |
 | aggiungere una richiesta a un contesto | `python task.py aggiungi --a <rif> --testo "..."` (l'IA aggiorna il prompt) |
+| **allegare un file** (report HTML, PDF, Excel...) con il suo testo | `python task.py aggiungi --a <rif> --testo "..." --allegato <file> [--allegato <file>] [--senza-ia]`. Valgono i tipi di `allegati.tipi` (Impostazioni). Copiarlo in `allegati/` non basta: nel task non si vede |
 | **dispatcher**: richiesta libera, l'IA trova o crea il contesto | `python task.py invia "testo" [--lancia \| --fondo]` |
 | **aprire/riprendere l'agente del contesto** | `python task.py lavora <rif> [--richiesta "..."] [--fondo] [--cliente X] [--agente codex]` |
 | memoria degli accessi ai clienti | `python task.py clienti [--riscopri]` |
+| togliere un elemento aggiunto a mano, con i suoi file (solo se l'utente lo chiede) | `python task.py rimuovi <id elemento>`; i messaggi ricevuti non si toccano |
 | correggere un raggruppamento | `python task.py sposta <id elemento> <rif>` (chat con più argomenti: `--da HH:MM` sposta solo i messaggi da quell'ora) · `python task.py unisci <rif da> <rif in>` |
 | proposte di unione (non scrive) | `python task.py proponi-unioni` |
 | mail sospette | `python task.py quarantena` (`--rilascia <id>` se non era sospetta, `--elimina <id>`) |

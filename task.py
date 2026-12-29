@@ -34,11 +34,14 @@
 <rif> = codice di 6 caratteri, oppure parole che individuano un solo contesto.
 """
 import argparse
+import atexit
 import csv
 import datetime as dt
 import json
 import os
+import shutil
 import sys
+import tempfile
 import uuid
 
 import aggiorna
@@ -181,6 +184,18 @@ def _organizza(args, cartella, dbpath):
         raise SystemExit("Errore: %s" % e)
 
 
+def _copie(files, cfg):
+    """Copie temporanee dei file da allegare: l'archivio sposta quello che riceve e l'originale deve restare dov'e'."""
+    try:
+        for f in files:
+            attachments.check_own_file(f, cfg)
+    except ValueError as e:
+        raise SystemExit(str(e))
+    tmp = tempfile.mkdtemp(prefix="taskfile_")
+    atexit.register(shutil.rmtree, tmp, True)
+    return [shutil.copy2(f, os.path.join(tmp, os.path.basename(f))) for f in files]
+
+
 def main(argv=None, cartella=CARTELLA, dbpath=None):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -242,7 +257,9 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
     p.add_argument("--tipo", help="tipo del nuovo task (predefinito: sviluppo)")
     p.add_argument("--priorita", choices=avanzamento.LIVELLI)
     p.add_argument("--nato-da", metavar="RIF", help="task padre")
+    p.add_argument("--allegato", action="append", default=[], metavar="FILE", help="file da allegare al testo (anche HTML); si puo' ripetere")
     p.add_argument("--senza-ia", action="store_true")
+    sub.add_parser("rimuovi", help="toglie un elemento aggiunto a mano, con i suoi file").add_argument("elemento", type=int)
     p = sub.add_parser("sposta")
     p.add_argument("elemento", type=int)
     p.add_argument("rif")
@@ -391,11 +408,14 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
                 (r for r in db.lista(con, "aperto") if avanzamento.fasi_di(r["tipo"], reg)), key=avanzamento.chiave)
         elif args.cmd == "aggiungi":
             el = {"fonte": "manuale", "rif": "manuale-" + uuid.uuid4().hex, "data": db.adesso(),
-                  "mittente": args.mittente or ia.utente_di(cartella)["nome"], "oggetto": args.oggetto or (args.task or args.testo)[:120],
+                  "mittente": args.mittente or ia.utente_di(cartella)["nome"], "oggetto": args.oggetto or (args.task or args.testo or ", ".join(map(os.path.basename, args.allegato)))[:120],
                   "testo": args.testo or args.prompt or args.task or ""}
             if args.a and (args.tipo or args.priorita or args.nato_da):
                 raise SystemExit("--tipo, --priorita e --nato-da valgono per un contesto nuovo; per uno esistente usa i "
                                  "comandi tipo, priorita e nato-da")
+            if not args.a and not args.task:
+                raise SystemExit("serve --task (nuovo contesto) oppure --a <rif> (contesto esistente)")
+            el["allegati"] = _copie(args.allegato, ia.config(cartella)) if args.allegato else []
             if args.a:
                 c = trova(con, args.a)
                 db.aggiungi_elemento(con, c["codice"], el, cartella)
@@ -405,8 +425,6 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
                     _rigenera(con, c["codice"], [el], ia.config(cartella), cartella)
                 print("Aggiunto a %s: %s" % (c["codice"], c["titolo"]))
             else:
-                if not args.task:
-                    raise SystemExit("serve --task (nuovo contesto) oppure --a <rif> (contesto esistente)")
                 tipo = _tipo(con, args.tipo) if args.tipo else ""
                 padre = trova(con, args.nato_da)["codice"] if args.nato_da else ""
                 c = db.nuovo_contesto(con, el["rif"], args.cliente, args.task[:300], args.prompt or args.task)
@@ -418,6 +436,11 @@ def main(argv=None, cartella=CARTELLA, dbpath=None):
                 if padre:
                     db.imposta_padre(con, c["codice"], padre)
                 print("Aggiunto %s: %s" % (c["codice"], c["titolo"]))
+        elif args.cmd == "rimuovi":
+            try:
+                print("Rimosso l'elemento %d: %s" % (args.elemento, db.rimuovi_elemento(con, args.elemento, cartella)))
+            except ValueError as e:
+                raise SystemExit(str(e))
         elif args.cmd == "sposta":
             c = trova(con, args.rif)
             eid = args.elemento

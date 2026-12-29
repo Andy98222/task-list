@@ -148,9 +148,9 @@ def _voci(cfg):
            "Gli screenshot restano.", True, "giro", gruppo="Mail"),
         _v("mail/immagini_min_kb", "prelievo", "intero", "Dimensione minima delle immagini", "Sotto questa misura sono loghi e firme e si saltano.",
            20, "giro", gruppo="Mail", min=0, max=10000, unita="KB"),
-        _v("allegati/tipi", "prelievo", "elenco", "Tipi di file da salvare", "Estensioni degli allegati di mail e chat, una per riga. Togline una per non "
-           "salvare più quel tipo. Programmi, script, pagine web e file con macro non sono mai ammessi. Le immagini incollate in Teams si salvano sempre.",
-           list(attachments.DEFAULT_TYPES), "giro", gruppo="File", regola=r"(?!(?:%s)$)[a-z0-9]{1,8}" % "|".join(attachments.FORBIDDEN),
+        _v("allegati/tipi", "prelievo", "elenco", "Tipi di file da salvare", "Estensioni degli allegati di mail e chat e dei file aggiunti ai task, una per riga. Togline una per non "
+           "salvare più quel tipo. Programmi, script e file con macro non sono mai ammessi; le pagine web (html) solo se le aggiungi tu o l'agente. Le immagini incollate in Teams si salvano sempre.",
+           list(attachments.DEFAULT_TYPES), "giro", gruppo="File", regola=r"(?!(?:%s)$)[a-z0-9]{1,8}" % "|".join(t for t in attachments.FORBIDDEN if t not in attachments.OWN_ONLY),
            errore="serve un'estensione ammessa, senza punto"),
         _v("allegati/max_mb", "prelievo", "intero", "Dimensione massima di un file", "I file più grandi non si salvano.", attachments.MAX_MB, "giro",
            gruppo="File", min=1, max=100, unita="MB"),

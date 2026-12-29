@@ -305,6 +305,9 @@ def scrivi_istruzioni(con, cod, acc, richiesta, cartella=CARTELLA, sola_lettura=
                   "Se %s decide qualcosa che vale per il resto del lavoro (una regola, una scelta, una soluzione scartata), "
                   "registralo subito: le decisioni restano anche quando il prompt viene riscritto." % chi,
                   '  %s "decisione in una frase"' % comando("decidi"),
+                  "Se %s chiede di allegare o salvare un file nel task (report HTML, PDF, Excel...), aggiungilo con il suo testo: "
+                  "copiarlo nella cartella degli allegati non basta, nel task non si vede." % chi,
+                  '  %s --senza-ia --testo "che cos\'è" --allegato "percorso del file"' % comando("aggiungi --a"),
                   '  %s --note "..."   (solo se %s conferma che è chiuso)' % (comando("completa"), chi)]
         if attesa is not None:
             righe += ["Attenzione: `completa` chiude anche questa sessione, circa %d secondi dopo che hai finito di rispondere. "

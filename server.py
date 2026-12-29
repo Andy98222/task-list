@@ -57,6 +57,11 @@ def _versione():
 VERSIONE = _versione()       # letta all'avvio: e' quella del codice in esecuzione
 
 
+# un report HTML allegato da task.py: i suoi script girano, ma senza rete e senza i permessi delle pagine di Slopper
+CSP_REPORT = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; "
+              "frame-ancestors 'none'")
+
+
 def pagina(cartella, nome="index.html", token=""):
     """La pagina con il tema predefinito dell'utente (config.json > utente.tema: scuro, chiaro, sistema)."""
     try:
@@ -93,7 +98,7 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
         return dict(s, in_corso=s["in_corso"] or bool(avviato and avviato[-1].poll() is None))
 
     class H(BaseHTTPRequestHandler):
-        def _invia(self, codice, b, tipo, scarica=False):
+        def _invia(self, codice, b, tipo, scarica=False, csp="frame-ancestors 'none'"):
             self.send_response(codice)
             self.send_header("Content-Type", tipo)
             if scarica:
@@ -102,7 +107,7 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+            self.send_header("Content-Security-Policy", csp)
             self.end_headers()
             self.wfile.write(b)
 
@@ -199,6 +204,12 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
                     p = os.path.realpath(os.path.join(cartella, *parti))
                     if not p.startswith(radice_all + os.sep) or not os.path.isfile(p):
                         return self._json(404, {"errore": "file non trovato"})
+                    if attachments.is_html(p):
+                        with db.apri(dbpath) as con:
+                            nostro = db.allegato_manuale(con, "/".join(parti))
+                        if nostro:
+                            with open(p, "rb") as f:
+                                return self._invia(200, f.read(), "text/html; charset=utf-8", csp=CSP_REPORT)
                     with open(p, "rb") as f:
                         return self._invia(200, f.read(), mimetypes.guess_type(p)[0] or "application/octet-stream", not attachments.opens_in_browser(p))
                 self._json(404, {"errore": "non trovato"})

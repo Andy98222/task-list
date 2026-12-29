@@ -614,6 +614,27 @@ def aggiungi_file(con, cod, eid, sorgenti, cartella=CARTELLA):
     return aggiunti
 
 
+def rimuovi_elemento(con, eid, cartella=CARTELLA):
+    """Toglie un elemento aggiunto con task.py e i suoi file. I messaggi ricevuti non si toccano."""
+    e = con.execute("SELECT fonte,oggetto FROM elementi WHERE id=?", (eid,)).fetchone()
+    if not e:
+        raise ValueError("l'elemento %d non esiste" % eid)
+    if e["fonte"] != "manuale":
+        raise ValueError("si rimuovono solo gli elementi aggiunti a mano: %d viene da %s" % (eid, e["fonte"]))
+    files = [r["file"] for r in con.execute("SELECT file FROM allegati WHERE elemento_id=?", (eid,))]
+    con.execute("DELETE FROM elementi WHERE id=?", (eid,))
+    for f in files:
+        if os.path.exists(p := os.path.join(cartella, f)):
+            os.remove(p)
+    return e["oggetto"]
+
+
+def allegato_manuale(con, file):
+    """Vero se il file l'ha aggiunto l'utente o l'agente con task.py, falso se e' arrivato in una mail o in una chat."""
+    return con.execute("SELECT 1 FROM allegati a JOIN elementi e ON e.id=a.elemento_id WHERE a.file=? AND e.fonte='manuale'",
+                       (file,)).fetchone() is not None
+
+
 def precedenti(con, rif, quanti=3, testo_max=500):
     """Gli ultimi blocchi della stessa chat Teams, dal piu' recente (rif = teams:<chat>:<messaggio>[#parte])."""
     chat = rif.rsplit(":", 1)[0] + ":"

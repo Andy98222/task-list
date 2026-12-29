@@ -11,19 +11,32 @@ import filtri
 import fonti
 
 IMAGES = ("png", "jpg", "jpeg", "gif", "bmp", "webp")
-DEFAULT_TYPES = IMAGES + ("pdf", "docx", "xlsx", "pptx", "csv", "txt", "json", "xml")
+DEFAULT_TYPES = IMAGES + ("pdf", "docx", "xlsx", "pptx", "csv", "txt", "json", "xml", "html")
 # programmi, script, pagine e file con macro: mai, nemmeno se scritti nelle Impostazioni
 FORBIDDEN = ("exe", "com", "scr", "msi", "msix", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "hta", "lnk", "url", "dll", "jar", "reg",
              "cpl", "chm", "iso", "img", "py", "sh", "html", "htm", "xhtml", "mht", "mhtml", "svg", "docm", "xlsm", "pptm", "dotm", "xltm", "xlam", "one")
+OWN_ONLY = ("html", "htm")          # si possono scrivere nelle Impostazioni, ma valgono solo per i file aggiunti con task.py aggiungi --allegato
 MAX_MB = 20
 RE_TEAMS = re.compile(r"teams:(.+):(\d+)(?:#\d+)?")
 RE_FILE_MARK = re.compile(r" ?\[file(?: non salvato)?: [^\]]*\]")
 
 
-def allowed_types(cfg):
+def allowed_types(cfg, own=False):
+    """Tipi delle Impostazioni. own: file aggiunti dall'utente o dall'agente; quelli ricevuti in mail e chat non sono mai pagine web."""
+    forbidden = set(FORBIDDEN) - set(OWN_ONLY if own else ())
     types = (cfg.get("allegati") or {}).get("tipi", DEFAULT_TYPES)
     clean = [str(t).strip().lstrip(".").lower() for t in types]
-    return list(dict.fromkeys(t for t in clean if re.fullmatch(r"[a-z0-9]{1,8}", t) and t not in FORBIDDEN))
+    return list(dict.fromkeys(t for t in clean if re.fullmatch(r"[a-z0-9]{1,8}", t) and t not in forbidden))
+
+
+def check_own_file(path, cfg):
+    """File aggiunto dall'utente o dall'agente (task.py aggiungi --allegato). Vale il filtro delle Impostazioni; l'HTML e' ammesso perche' non arriva da fuori e si apre isolato."""
+    if not os.path.isfile(path):
+        raise ValueError("allegato non trovato: %s" % path)
+    if extension(path) not in allowed_types(cfg, own=True):
+        raise ValueError("allegato non ammesso: il tipo .%s non e' fra i «Tipi di file da salvare» delle Impostazioni: %s" % (extension(path), path))
+    if os.path.getsize(path) > max_mb(cfg) * 1024 * 1024:
+        raise ValueError("allegato oltre %s MB: %s" % (max_mb(cfg), path))
 
 
 def max_mb(cfg):
@@ -36,6 +49,10 @@ def extension(name):
 
 def is_image(name):
     return extension(name) in IMAGES
+
+
+def is_html(name):
+    return extension(name) in OWN_ONLY
 
 
 def opens_in_browser(name):
