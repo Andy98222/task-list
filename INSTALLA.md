@@ -16,6 +16,10 @@ se non lo sa, fermati e fagli chiedere a IT o al referente privacy.
 3. **Configurazione.** Chiedi email aziendale e cartella dei clienti, poi
    `python installa.py configura --email nome@azienda.it --clienti "C:\...\Clienti"`.
    Crea `config.json` e installa la skill. Non sovrascrive ciò che esiste. L'archivio va in `%LOCALAPPDATA%\task-mail`, fuori da OneDrive.
+   **Solo con Claude Code:** chiedi conferma e aggiungi il percorso completo della cartella dell'app a
+   `permissions.additionalDirectories` in `~/.claude/settings.json`, senza togliere ciò che c'è: gli agenti devono leggerla.
+   Vale per tutte le sessioni di Claude Code dell'utente. Non usare `--add-dir` nei comandi degli agenti: Claude Code
+   chiederebbe la fiducia a ogni avvio.
 4. **Scelte dell'utente.** Lancia `slopper.bat`: si apre la pagina. In Impostazioni fagli rivedere:
    - *Mail e chat*: metodo di lettura, cosa leggere, da quale giorno (al primo giro gli ultimi 7);
    - *Sicurezza*: domini ammessi (`*` = tutti) e parole bloccate. Vanno decisi ora: ciò che è già stato letto non si filtra più.
@@ -44,6 +48,7 @@ Per creare l'exe: `pwsh -File crea_exe.ps1 -Exe C:\percorso\SlopperSetup.exe`. C
 | `estrazione mail fallita` | aprire Outlook classico e controllare la casella |
 | `LOGIN: Teams chiede un accesso` | `node teams.js login` |
 | `manca playwright-core` | `npm install --prefix . playwright-core@1.56.1` |
+| (all'apertura di un agente) Claude Code chiede ogni volta se fidarsi della cartella dell'app | passo 3, `permissions.additionalDirectories`; togliere `--add-dir` dai comandi in `config.json` |
 | errore dell'IA | rifare l'accesso al programma indicato in Impostazioni > IA |
 
 ## Dare l'app a un collega

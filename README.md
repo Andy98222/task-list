@@ -188,6 +188,10 @@ Prima di aprire un agente Claude, il dispatcher approva i server MCP del `.mcp.j
 `.mcp.json` solo i sistemi che l'agente può usare. Le istruzioni all'agente dicono di usare la produzione solo in
 lettura, salvo tua richiesta esplicita.
 
+Installa anche le skill che mancano tra quelle elencate in `config.json` (`agenti.claude.skill.regole`) e necessarie al
+contesto: solo da un marketplace già registrato in Claude Code, per il tuo utente, senza accettare conferme al posto tuo.
+Se non riesce, l'agente parte lo stesso e trovi il comando da dare e il motivo.
+
 ## Struttura
 
 | File | Ruolo |

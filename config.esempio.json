@@ -41,42 +41,34 @@
         "{sessione}",
         "-n",
         "{nome}",
-        "{istruzione}",
-        "--add-dir",
-        "{dir_tasklist}"
+        "{istruzione}"
       ],
       "riprendi": [
         "claude",
         "--resume",
         "{sessione}",
-        "{istruzione}",
-        "--add-dir",
-        "{dir_tasklist}"
+        "{istruzione}"
       ],
       "fondo_nuovo": [
         "claude",
         "-p",
         "--session-id",
         "{sessione}",
-        "{istruzione}",
-        "--add-dir",
-        "{dir_tasklist}"
+        "{istruzione}"
       ],
       "fondo": [
         "claude",
         "-p",
         "--resume",
         "{sessione}",
-        "{istruzione}",
-        "--add-dir",
-        "{dir_tasklist}"
+        "{istruzione}"
       ],
       "approva_mcp_progetto": true,
       "file_sessione": "~/.claude/projects/*/{sessione}.jsonl",
       "env": {
         "CLAUDE_CODE_GIT_BASH_PATH": "{git_bash}"
       },
-      "_nota": "--add-dir accetta piu' cartelle: va DOPO l'istruzione.",
+      "_nota": "La cartella dell'app va in permissions.additionalDirectories di ~/.claude/settings.json (INSTALLA.md): con --add-dir Claude Code chiede la fiducia a ogni avvio.",
       "sola_lettura": {
         "opzione": "--disallowedTools",
         "strumenti": [
@@ -94,7 +86,7 @@
         "_nota": "strumenti negati durante `task.py verifica` (lettura dello stato in SAP)"
       },
       "skill": {
-        "_nota": "Skill da caricare all'avvio, se servono al contesto. quando: mcp_env = variabile presente nel .mcp.json del cliente, mcp_server = nome del server, testo = titolo e richiesta (espressioni regolari); valgono tutte, {} = sempre. verifica: true = anche durante `task.py verifica`. Quelle non installate vengono segnalate col comando.",
+        "_nota": "Skill da caricare all'avvio, se servono al contesto. quando: mcp_env = variabile presente nel .mcp.json del cliente, mcp_server = nome del server, testo = titolo e richiesta (espressioni regolari); valgono tutte, {} = sempre. verifica: true = anche durante `task.py verifica`. Quelle che mancano, se sono in un marketplace già registrato, si installano da sole all'avvio dell'agente; se non riesce vengono segnalate col comando.",
         "regole": []
       }
     },

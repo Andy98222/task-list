@@ -50,11 +50,10 @@ IA_COMANDO = ["claude", "-p", "--output-format", "json", "--model", "opus", "--s
 AGENTI = {
     "claude": {
         "id_sessione": "uuid",
-        "nuovo": ["claude", "--session-id", "{sessione}", "-n", "{nome}", "--remote-control", "{nome}", "{istruzione}",
-                  "--add-dir", "{dir_tasklist}"],
-        "riprendi": ["claude", "--resume", "{sessione}", "--remote-control", "{nome}", "{istruzione}", "--add-dir", "{dir_tasklist}"],
-        "fondo_nuovo": ["claude", "-p", "--session-id", "{sessione}", "{istruzione}", "--add-dir", "{dir_tasklist}"],
-        "fondo": ["claude", "-p", "--resume", "{sessione}", "{istruzione}", "--add-dir", "{dir_tasklist}"],
+        "nuovo": ["claude", "--session-id", "{sessione}", "-n", "{nome}", "--remote-control", "{nome}", "{istruzione}"],
+        "riprendi": ["claude", "--resume", "{sessione}", "--remote-control", "{nome}", "{istruzione}"],
+        "fondo_nuovo": ["claude", "-p", "--session-id", "{sessione}", "{istruzione}"],
+        "fondo": ["claude", "-p", "--resume", "{sessione}", "{istruzione}"],
         "approva_mcp_progetto": True, "file_sessione": "~/.claude/projects/*/{sessione}.jsonl",
         "env": {"CLAUDE_CODE_GIT_BASH_PATH": "{git_bash}"},
         "sola_lettura": {"strumenti": ["Edit", "Write", "NotebookEdit"],

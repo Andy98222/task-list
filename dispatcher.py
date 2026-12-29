@@ -427,8 +427,9 @@ def lavora(cod, richiesta="", fondo=False, cliente=None, agente=None, cfg=None, 
         if istruzioni:
             istr, mancanti = istruzioni(con), []
         else:
+            con.commit()          # installare una skill puo' durare: intanto l'archivio resta libero
             righe_skill, mancanti = skill.per_sessione(ag, acc["cartella"], "%s\n%s" % (c["titolo"], richiesta),
-                                                       sola_lettura, ia.utente_di(cartella)["nome"])
+                                                       sola_lettura, ia.utente_di(cartella)["nome"], installare=True)
             istr = scrivi_istruzioni(con, cod, acc, richiesta, cartella, sola_lettura, righe_skill)
         valori = {"sessione": sess, "nome": re.sub(r"[^\w ]", " ", "%s %s" % (cod, c["titolo"][:40])).strip(),
                   "istruzione": "Leggi ed esegui le istruzioni nel file %s" % istr, "file": istr,

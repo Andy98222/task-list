@@ -54,8 +54,9 @@ Installare, riparare o dare l'app a un collega: `INSTALLA.md`.
   nella cartella del cliente, con la **sessione del contesto**: la prima volta è nuova, poi è sempre la
   stessa (`--resume`), quindi l'agente ricorda tutto. Il sistema/mandante SAP lo sceglie l'agente del
   cliente in base ai server del suo `.mcp.json`. Le istruzioni elencano le **skill da caricare** scelte con le
-  regole di `config.json` (`agenti.claude.skill`); se una necessaria non è installata viene detto il comando:
-  riportalo all'utente, non installarla tu. `--fondo` esegue senza finestra e salva la risposta
+  regole di `config.json` (`agenti.claude.skill`); se una necessaria manca, Slopper ne
+  installa il plugin prima dell'avvio (solo da un marketplace già registrato). Se non riesce dice il comando e il motivo:
+  riportali all'utente, non installarla tu. `--fondo` esegue senza finestra e salva la risposta
   nel contesto.
 - Richiesta libera ("chiedi a ClienteA di…", "segnami da fare…"): usa `invia "..."`. Con `--lancia` apre anche
   l'agente.
