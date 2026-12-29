@@ -60,4 +60,4 @@ mail, allegati, sessioni e configurazione personali. Il collega apre il suo agen
 ## Disinstallare
 
 `Unregister-ScheduledTask TaskDaMail`, poi, solo se l'utente conferma di voler perdere l'archivio, si eliminano la cartella
-dell'app, `%LOCALAPPDATA%\task-mail` e la skill `task-mail`.
+dell'app, `%LOCALAPPDATA%\task-mail` e la skill `slopper`.

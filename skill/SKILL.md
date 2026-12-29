@@ -1,5 +1,5 @@
 ---
-name: task-mail
+name: slopper
 description: Slopper, task list personale per contesti (mail Outlook + chat Teams raggruppate per argomento, prompt che si aggiorna, foto) e dispatcher che apre o riprende l'agente IA nella cartella del cliente giusto. Usala quando l'utente dice "Slopper", "task", "task list", "contesti", "attività da mail/Teams", "cosa ho da fare", "completa/riapri il task X", "segna come fatto", "aggiungi una nota", "aggiungi un task", "segnami da fare", "prompt del task", "lavoriamo sul task X", "apri l'agente per X", "manda al cliente X…", "dispatcher", "unisci i task", "archivia", "a che punto è X", "percentuale", "avanzamento", "aggiorna l'avanzamento", "priorità", "cosa faccio per primo", o cita un codice task di 6 caratteri. Usala anche per installare, configurare, riparare o passare a un collega l'app: "installa Slopper", "installa la task list", "configura la task app", "non legge più le mail/Teams", "dai l'app a un collega".
 ---
 

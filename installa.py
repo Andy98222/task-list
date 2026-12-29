@@ -67,16 +67,24 @@ def configura(email, clienti, cartella=CARTELLA, skills=SKILLS, personalizza=Non
         fatto.append("config.json: creato, legge le mail degli ultimi %d giorni" % giorni)
     if skills is None:
         return fatto
-    skill = os.path.join(skills, "task-mail", "SKILL.md")
-    if os.path.exists(skill):
-        fatto.append("skill task-mail: c'era già, non modificata")
+    skill = os.path.join(skills, "slopper", "SKILL.md")
+    vecchia = os.path.join(skills, "task-mail")              # nome della skill fino al 29/12/2026
+    if os.path.exists(os.path.join(vecchia, "SKILL.md")) and not os.path.exists(os.path.dirname(skill)):
+        os.rename(vecchia, os.path.dirname(skill))
+        with open(skill, encoding="utf-8") as f:
+            testo = f.read()
+        with open(skill, "w", encoding="utf-8") as f:
+            f.write(testo.replace("name: task-mail\n", "name: slopper\n", 1))
+        fatto.append("skill task-mail: rinominata in slopper")
+    elif os.path.exists(skill):
+        fatto.append("skill slopper: c'era già, non modificata")
     else:
         with open(os.path.join(cartella, "skill", "SKILL.md"), encoding="utf-8") as f:
             testo = f.read().replace("{cartella_app}", cartella)
         os.makedirs(os.path.dirname(skill), exist_ok=True)
         with open(skill, "w", encoding="utf-8") as f:
             f.write(testo)
-        fatto.append("skill task-mail: installata in " + os.path.dirname(skill))
+        fatto.append("skill slopper: installata in " + os.path.dirname(skill))
     return fatto
 
 
