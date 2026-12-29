@@ -136,7 +136,7 @@ function disegna(d) {
   </div>
   <section class="card"><h2>Token per task</h2>
     <div class="nota">Token = testo nuovo letto (anche scritto in cache) + risposte generate. La cache riletta è a parte: pesa molto meno sul consumo, in media ${tok(t.media_cache)} per task. Conta solo il lavoro fatto dagli agenti aperti da Slopper.${parziale}</div>
-    ${tabella([["Cod.", "sx cod"], ["Cliente", "sx"], ["Task", "sx tit"], ["Token"], ["di cui generati"], ["Cache riletta"], ["Tempo agente"], ["Risposte"]],
+    ${tabella([["ID", "sx cod"], ["Cliente", "sx"], ["Task", "sx tit"], ["Token"], ["di cui generati"], ["Cache riletta"], ["Tempo agente"], ["Risposte"]],
       d.task.map(x => [esc(x.codice), esc(x.cliente), esc(x.titolo.length > 130 ? x.titolo.slice(0, 129) + "…" : x.titolo) || "task eliminato", tok(x.nuovi), tok(x.output), tok(x.cache), tempo(x.secondi), num(x.turni)]))}</section>
   <details><summary>Dati dei grafici in tabella</summary><div class="card" style="margin-top:8px">
     ${tabella([[sett ? "Settimana" : "Giorno", "sx"], ["Arrivati"], ["Completati"], ["Token"]], d.serie.map(x => [nome(x), num(x.arrivati), num(x.completati), tok(x.token)]))}</div></details>`;

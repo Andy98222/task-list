@@ -30,14 +30,9 @@
   .meta { display: flex; gap: 2px 12px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--tenue); margin-top: 5px; }
   td.cod { font-family: Consolas, monospace; color: var(--tenue); white-space: nowrap; }
   .cli { display: inline-block; padding: 2px 10px; border-radius: 999px; background: var(--acc-f); color: var(--acc); font-size: 12px; }
-  td.note textarea { width: 220px; height: 46px; min-height: 42px; font-size: 13px; padding: 5px 8px; border-color: transparent; border-radius: 8px;
-    background: transparent; resize: vertical; scrollbar-width: thin; scrollbar-color: var(--bordo) transparent; }
-  td.note textarea:hover, td.note textarea:focus { border-color: var(--bordo); background: var(--sup); } td.note textarea.salvato { border-color: var(--ok); }
   /* riga chiusa compatta; aprendo il task i testi si vedono per intero */
   tr:not(.aperta) .tit { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   tr:not(.aperta) .pri .nota { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  tr:not(.aperta) td.note textarea:not(:focus) { overflow: hidden; }
-  tr.aperta td.note textarea { height: 130px; } td.el-n { white-space: nowrap; }
   .senza-fine .fine { display: none; }          /* "Completato il" solo se c'e' qualcosa da mostrare */
   .data { white-space: nowrap; color: var(--tenue); } .chk { text-align: center; }
   tr.fatto .titolo { text-decoration: line-through; color: var(--tenue); } td.fine { color: var(--ok); font-weight: 600; white-space: nowrap; }
@@ -57,11 +52,9 @@
   .dett td { padding: 0; } .dett [data-det] { padding: 4px 28px 18px; }
   .apre { display: grid; grid-template-rows: 1fr; } .apre > div { overflow: hidden; min-width: 0; min-height: 0; }
   .entra .apre { animation: apre .38s cubic-bezier(.22,.8,.3,1); } .entra [data-det] { animation: compare .3s ease-out .14s backwards; }
-  .entra td.note textarea { animation: allunga .38s cubic-bezier(.22,.8,.3,1); }
-  .esce .apre { animation: chiude .22s ease-in forwards; } .esce td.note textarea { animation: accorcia .22s ease-in forwards; }
+  .esce .apre { animation: chiude .22s ease-in forwards; }
   @keyframes apre { from { grid-template-rows: 0fr; } } @keyframes chiude { to { grid-template-rows: 0fr; } }
   @keyframes compare { from { opacity: 0; transform: translateY(-6px); } }
-  @keyframes allunga { from { height: 46px; } } @keyframes accorcia { to { height: 46px; } }
   .dett section { margin-top: 14px; }
   h3 { font-size: 13px; font-weight: 600; margin: 0 0 5px; } h3 .nota { font-weight: 400; }
   .azioni { display: flex; gap: 8px; flex-wrap: wrap; } .azioni input { flex: 1 1 240px; max-width: 460px; }
@@ -85,8 +78,7 @@
   #quar { background: var(--avv-f); border: 1px solid var(--avv-b); border-radius: 14px; padding: 10px 16px; }
   #quar > summary { color: var(--avv); font-weight: 600; } #quar .el { border-left-color: var(--avv-b); }
   #quar .nota, #quar .testa { color: var(--testo); } #quar ul { margin: 2px 0 0 18px; padding: 0; color: var(--avv); }
-  @media (max-width: 1300px) { th.note, td.note, th.el-n, td.el-n { display: none; }
-    tbody tr:last-child td.fine, .senza-fine tbody tr:last-child td.chk { border-bottom-right-radius: 13px; } }      /* restano nel dettaglio */
+  tbody tr:last-child td.fine, .senza-fine tbody tr:last-child td.chk { border-bottom-right-radius: 13px; }
   @media (max-width: 900px) {                   /* ogni task diventa una scheda */
     thead { display: none; } table, tbody { display: block; } .ordina { display: flex; } #testo { flex: 1 1 100%; }
     tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--bordo); padding: 6px 0; }
@@ -114,8 +106,8 @@
   <span class="ordina"><select id="ordina" aria-label="Ordina per">
     <option value="priorita">Per priorità</option><option value="ultima">Per ultimo movimento</option><option value="percentuale">Per avanzamento</option>
     <option value="cliente">Per cliente</option><option value="titolo">Per titolo</option><option value="tipo_nome">Per tipo</option>
-    <option value="agente">Per stato dell'agente</option><option value="codice">Per codice</option><option value="n_elementi">Per numero di elementi</option>
-    <option value="stato">Per fatto</option><option value="data_completamento">Per data di completamento</option><option value="note">Per note</option>
+    <option value="agente">Per stato dell'agente</option><option value="codice">Per ID</option>
+    <option value="stato">Per fatto</option><option value="data_completamento">Per data di completamento</option>
   </select><button id="verso" class="btn" aria-label="Inverti l'ordine" title="Inverti l'ordine">▲</button></span>
   <span id="err" class="err" role="alert"></span>
   <span id="conta" class="nota destra"></span>
@@ -128,17 +120,15 @@
   Per rilasciarne una: <code>python task.py quarantena --rilascia &lt;id&gt;</code> (o <code>--elimina</code>).</div></details>
 <table>
   <thead><tr>
-    <th data-k="codice">Cod.</th>
+    <th data-k="codice">ID</th>
     <th data-k="titolo">Contesto</th>
     <th data-k="cliente">Cliente</th>
     <th data-k="priorita">Priorità</th>
     <th data-k="percentuale">Avanzamento</th>
     <th data-k="ultima">Ultimo</th>
-    <th data-k="n_elementi" class="el-n">El.</th>
     <th data-k="agente">Stato</th>
     <th data-k="stato">Fatto</th>
     <th data-k="data_completamento" class="fine">Completato il</th>
-    <th data-k="note" class="note">Note</th>
   </tr></thead>
   <tbody id="righe"></tbody>
 </table>
@@ -294,13 +284,11 @@ function disegna() {
       <td class="pri">${htmlPriorita(d)}</td>
       <td class="av">${htmlAvanzamento(d)}</td>
       <td class="data">${esc(d.ultima || d.creato)}</td>
-      <td class="nota el-n">${d.n_elementi}${d.n_allegati ? ` · ${d.n_allegati} all.` : ""}</td>
       <td class="st" data-st="${cod}">${htmlAgente(d)}</td>
       <td class="chk"><input type="checkbox" data-cod="${cod}" aria-label="Fatto: ${esc(d.titolo)}" title="Fatto" ${d.stato === "completato" ? "checked" : ""}></td>
       <td class="fine">${esc(d.data_completamento)}</td>
-      <td class="note"><textarea data-testo="note" data-cod="${cod}" aria-label="Note di ${cod}" placeholder="note…">${esc(d.note)}</textarea></td>
-    </tr>${ap ? `<tr class="dett${cl}"><td colspan="11"><div class="apre"><div><div data-det="${cod}">${htmlDettaglio(d)}</div></div></div></td></tr>` : ""}`; }).join("") ||
-    '<tr><td colspan="11" class="nota">Nessun task con questi filtri</td></tr>';
+    </tr>${ap ? `<tr class="dett${cl}"><td colspan="9"><div class="apre"><div><div data-det="${cod}">${htmlDettaglio(d)}</div></div></div></td></tr>` : ""}`; }).join("") ||
+    '<tr><td colspan="9" class="nota">Nessun task con questi filtri</td></tr>';
   document.querySelector("table").classList.toggle("senza-fine", !vis.some(d => d.data_completamento));
   $("conta").textContent = `${vis.length} di ${dati.length} contesti`;
   document.querySelectorAll("th").forEach(th => {
