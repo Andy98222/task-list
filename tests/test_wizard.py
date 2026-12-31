@@ -5,6 +5,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 QUI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [QUI, os.path.join(QUI, "tests")]
@@ -105,14 +106,9 @@ class TestChoices(BaseWizard):
         self.install(dict(self.ALLOWED, **{"indirizzo": "io@example.com"}), accounts=())
         self.assertEqual(self.config()["utente"]["email"], "io@example.com")
 
-    def test_main_parameters_only_on_request(self):
+    def test_reading_options_are_not_asked(self):
         self.install(self.ALLOWED)
-        self.assertFalse([q for q in self.asked if "Da quanti giorni" in q])
-        shutil.rmtree(self.system.local)
-        self.install(dict(self.ALLOWED, **{"predefinite": "n", "Teams": "n", "Da quanti giorni": "3", "Ogni quanti minuti": "15"}))
-        cfg = self.config()
-        self.assertFalse(cfg["teams"]["attivo"])
-        self.assertTrue([c for c in self.system.calls if "installa_pianificazione" in c and c.endswith("-Minuti 15")])
+        self.assertFalse([q for q in self.asked if any(k in q for k in ("Teams", "giorni", "minuti", "predefinite"))])
 
 
 class TestSteps(BaseWizard):
@@ -132,15 +128,30 @@ class TestSteps(BaseWizard):
                 self.assertEqual(len([c for c in self.system.calls if "Microsoft.PowerShell" in c]), expected)
                 shutil.rmtree(self.system.local)
 
-    def test_ai_not_answering_stops_before_reading_mail(self):
-        self.install(self.ALLOWED, ai_works=False)
-        self.assertEqual(self.code, 1)
-        self.assertFalse([c for c in self.system.calls if "aggiorna.py" in c or "installa_pianificazione" in c])
+    def test_installing_reads_no_message_and_schedules_nothing(self):
+        for works in (True, False):
+            with self.subTest(works):
+                self.install(self.ALLOWED, ai_works=works)
+                self.assertEqual(self.code, 0)
+                self.assertFalse([c for c in self.system.calls if any(k in c for k in ("aggiorna.py", "teams.js", "installa_pianificazione"))])
+                self.assertIn("shortcut Slopper", self.system.calls)
+                shutil.rmtree(self.system.local)
 
-    def test_schedule_only_after_first_round(self):
+    def test_running_again_completes_an_interrupted_installation(self):
+        self.install(dict(self.ALLOWED, **{"Quale IA": "2"}))
+        self.install(self.ALLOWED, ai_works=False)
+        self.assertIn("codex login", self.system.calls)
+        self.assertIn("shortcut Slopper", self.system.calls)
+
+    def test_updating_with_an_unknown_ai_skips_its_check(self):
         self.install(self.ALLOWED)
-        order = [next(i for i, c in enumerate(self.system.calls) if k in c) for k in ("ai", "aggiorna.py", "installa_pianificazione")]
-        self.assertEqual(order, sorted(order))
+        path = os.path.join(self.system.local, "Programs", "Slopper", "config.json")
+        cfg = self.config()
+        cfg["ia"]["comando"] = ["altra-ia"]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(cfg, f)
+        self.install(self.ALLOWED)
+        self.assertEqual((self.code, "ai" in self.system.calls), (0, False))
 
 
 class TestSecondInstallation(BaseWizard):
@@ -217,6 +228,15 @@ class TestInstanceIdentity(unittest.TestCase):
         self.assertEqual(impostazioni.nome_attivita(self.folder), "TaskDaMail")
         self.write(istanza="2")
         self.assertEqual(impostazioni.nome_attivita(self.folder), "TaskDaMail-2")
+
+
+class TestSystem(unittest.TestCase):
+    def test_a_program_just_installed_is_found_by_the_next_step(self):
+        with tempfile.TemporaryDirectory() as new, mock.patch.dict(os.environ):
+            system = wizard.System()
+            with mock.patch.object(system, "_powershell", return_value=new):
+                self.assertTrue(system.run(["python", "-c", "pass"], new))
+            self.assertIn(new, os.environ["PATH"].split(os.pathsep))
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ import impostazioni
 import installa
 
 SOURCE = os.path.dirname(os.path.abspath(__file__))
-WINGET = ["winget", "install", "-e", "--accept-source-agreements", "--accept-package-agreements", "--id"]
+WINGET = ["winget", "install", "-e", "--source", "winget", "--accept-source-agreements", "--accept-package-agreements", "--id"]
 # program = cosa cercare nel PATH; model vuoto = quello predefinito del programma
 AI_CHOICES = (
     {"key": "claude", "label": "Claude (Claude Code)", "model": "opus", "install": WINGET + ["Anthropic.ClaudeCode"],
@@ -34,7 +34,6 @@ PROGRAMS = (                                    # (cosa, nome, comando); l'IA si
     ("playwright", "playwright-core", ["npm", "install", "--prefix", ".", "playwright-core@1.56.1"]),
 )
 ONLY_FOR_TEAMS = ("node", "edge", "playwright")
-DEFAULTS = {"teams": True, "days": 7, "minutes": 10}
 
 
 class Stop(Exception):
@@ -111,7 +110,9 @@ class System:
 
     def run(self, command, folder):
         program = sys.executable if command[0] == "python" else shutil.which(command[0])
-        return bool(program) and subprocess.run([program] + command[1:], cwd=folder).returncode == 0
+        done = bool(program) and subprocess.run([program] + command[1:], cwd=folder).returncode == 0
+        self._refresh_path()                # un programma appena installato serve gia' al passo dopo
+        return done
 
     def shortcut(self, name, folder):
         quoted = [x.replace("'", "''") for x in (name, os.path.join(folder, "slopper.bat"), folder)]
@@ -135,16 +136,11 @@ class Wizard:
             if self._choose_installation() == "update":
                 self._update_program()
                 self.console.say("Programma aggiornato in %s. Configurazione e archivio sono rimasti com'erano." % self.folder)
+                self._complete(self._configured_ai())
                 return 0
             choices = self._ask_choices()
             self._install_program(choices)
-            self._install_requirements(choices)
-            self._check_ai(choices)
-            self._first_round(choices)
-            self.system.shortcut(self.name, self.folder)
-            self.console.say("\nFatto. Sul desktop c'è «%s»." % self.name)
-            if self.console.confirm("Apro Slopper adesso?"):
-                self.system.run(["cmd", "/c", os.path.join(self.folder, "slopper.bat")], self.folder)
+            self._complete(choices["ai"])
             return 0
         except Stop as e:
             self.console.say("\n%s" % e)
@@ -199,16 +195,7 @@ class Wizard:
         say("\nPosta: cerco la casella in Outlook...")
         email = self._ask_mailbox()
         clients = self._ask_clients_folder()
-        choices = dict(DEFAULTS, ai=ai, model=model, email=email, clients=clients)
-        say("\nAltre impostazioni predefinite: Teams letto, mail degli ultimi 7 giorni, %s,\nmessaggi con password bloccati. "
-            "Tutto si cambia dopo dalla pagina Impostazioni."
-            % ("solo aggiornamento manuale" if self.instance else "aggiornamento ogni 10 minuti"))
-        if not self.console.confirm("Vanno bene le impostazioni predefinite?"):
-            choices["teams"] = self.console.confirm("Leggo anche le chat di Teams?")
-            choices["days"] = int(ask("Da quanti giorni leggo le mail", "7", lambda a: a.isdigit() and 1 <= int(a) <= 90))
-            if not self.instance:
-                choices["minutes"] = int(ask("Ogni quanti minuti aggiorno", "10", lambda a: a.isdigit() and 2 <= int(a) <= 1440))
-        return choices
+        return {"ai": ai, "model": model, "email": email, "clients": clients}
 
     def _ask_clients_folder(self):
         while True:
@@ -235,7 +222,7 @@ class Wizard:
         installa.crea_pacchetto(self.folder, self.source)
         self.console.say("")
         for line in installa.configura(choices["email"], choices["clients"], self.folder, None if self.instance else self.system.skills,
-                                       lambda cfg: self._apply(cfg, choices), choices["days"]):
+                                       lambda cfg: self._apply(cfg, choices)):
             self.console.say("  " + line)
 
     def _apply(self, cfg, choices):
@@ -245,7 +232,6 @@ class Wizard:
         command = cfg["ia"]["comando"]
         cfg["ia"]["comando"] = ["ollama", "run", model] if key == "ollama" else impostazioni._con_modello(command, model)
         cfg["agente_default"] = key if key in cfg["agenti"] else "claude"
-        cfg["teams"]["attivo"] = choices["teams"]
         if self.instance:
             cfg.update(istanza=self.instance, porta=self.port, cartella_dati=os.path.join(self.system.local, "slopper-" + self.instance))
 
@@ -259,12 +245,31 @@ class Wizard:
         with open(os.path.join(self.folder, "config.json"), encoding="utf-8") as f:
             return json.load(f)
 
-    def _install_requirements(self, choices):
+    def _configured_ai(self):
+        """La scelta fatta la prima volta; None se il comando e' stato cambiato con uno che l'installatore non conosce."""
+        command = (self._config()["ia"].get("comando") or [""])[0]
+        return next((c for c in AI_CHOICES if c["key"] == os.path.splitext(os.path.basename(command))[0].lower()), None)
+
+    def _complete(self, ai):
+        """Uguale per installazione e aggiornamento: rilanciare l'installatore completa quella interrotta. Non legge messaggi."""
+        self._install_requirements(ai)
+        if ai:
+            self._check_ai(ai)
+        self.system.shortcut(self.name, self.folder)
+        self.console.say("\nFatto. Sul desktop c'è «%s». Non ho letto nessun messaggio: scegli che cosa leggere in Impostazioni,\n"
+                         "«Mail e chat», poi avvia da lì la prima lettura." % self.name)
+        if self.console.confirm("Apro Slopper adesso?"):
+            self.system.run(["cmd", "/c", os.path.join(self.folder, "slopper.bat")], self.folder)
+
+    def _install_requirements(self, ai):
         self.console.say("\nProgrammi necessari")
-        cfg, ai = self._config(), choices["ai"]
-        needed = [p for p in PROGRAMS if choices["teams"] or p[0] not in ONLY_FOR_TEAMS] + [("ia", ai["label"].split(" (")[0], ai["install"])]
-        if ai["install"][0] == "npm" and not choices["teams"]:
-            needed.insert(1, next(p for p in PROGRAMS if p[0] == "node"))
+        cfg = self._config()
+        teams = cfg["teams"].get("attivo", True)
+        needed = [p for p in PROGRAMS if teams or p[0] not in ONLY_FOR_TEAMS]
+        if ai:
+            needed.append(("ia", ai["label"].split(" (")[0], ai["install"]))
+            if ai["install"][0] == "npm" and not teams:
+                needed.insert(1, next(p for p in PROGRAMS if p[0] == "node"))
         for what, name, command in needed:
             if self.system.is_present(what, cfg, self.folder):
                 self.console.say("  ok     %s" % name)
@@ -273,8 +278,8 @@ class Wizard:
             elif not self.system.run(command, self.folder):
                 self.console.say("  Installazione di %s non riuscita. Comando: %s" % (name, " ".join(command)))
 
-    def _check_ai(self, choices):
-        cfg, login = self._config()["ia"], choices["ai"]["login"]
+    def _check_ai(self, ai):
+        cfg, login = self._config()["ia"], ai["login"]
         self.console.say("\nProvo l'IA (può volerci un minuto)...")
         if self.system.ai_answers(cfg):
             self.console.say("  ok, risponde.")
@@ -284,25 +289,8 @@ class Wizard:
             if self.system.ai_answers(cfg):
                 self.console.say("  ok, risponde.")
                 return
-        raise Stop("L'IA non risponde. Slopper è copiato in %s ma non ha letto nessuna mail.\nSistema l'accesso, poi da quella cartella: "
-                   "python aggiorna.py" % self.folder)
-
-    def _first_round(self, choices):
-        if not self.console.confirm("\nLeggo adesso i messaggi (giorni indietro: %d)? Può durare diversi minuti." % choices["days"]):
-            return
-        if choices["teams"]:
-            self.console.say("  Se Teams chiede l'accesso, completalo nella finestra di Edge che si apre.")
-            self.system.run(["node", "teams.js", "login"], self.folder)
-        self.console.say("  Lettura in corso...")
-        if not self.system.run(["python", "aggiorna.py"], self.folder):
-            raise Stop("La prima lettura non è riuscita. Il motivo è in fondo a %s" % os.path.join(self.folder, "aggiorna.log"))
-        self.console.say("  ok, messaggi letti.")
-        question = "Attivo l'aggiornamento automatico ogni %d minuti?" % choices["minutes"]
-        if self.instance:
-            question += " Le stesse mail sarebbero lette da due installazioni."
-        if self.console.confirm(question, not self.instance):
-            self.system.run(["pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "installa_pianificazione.ps1",
-                             "-Nome", impostazioni.nome_attivita(self.folder), "-Minuti", str(choices["minutes"])], self.folder)
+        self.console.say("  L'IA non risponde: senza, Slopper non può leggere i messaggi.%s"
+                         % (" Per accedere, da terminale: " + " ".join(login) if login else ""))
 
 
 def main():

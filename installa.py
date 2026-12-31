@@ -64,7 +64,7 @@ def configura(email, clienti, cartella=CARTELLA, skills=SKILLS, personalizza=Non
             personalizza(cfg)
         with open(destinazione, "w", encoding="utf-8") as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
-        fatto.append("config.json: creato, legge le mail degli ultimi %d giorni" % giorni)
+        fatto.append("config.json: creato; la prima lettura prenderà le mail degli ultimi %d giorni" % giorni)
     if skills is None:
         return fatto
     skill = os.path.join(skills, "slopper", "SKILL.md")
@@ -131,15 +131,15 @@ def controlla(cfg, presente=None):
     righe = [("Configurazione", bool((c.get("utente") or {}).get("email")), True,
               'python installa.py configura --email nome@azienda.it --clienti "cartella dei clienti"')]
     for nome, chiave, necessario, rimedio in (
-            ("PowerShell 7", "pwsh", True, "winget install Microsoft.PowerShell"),
-            ("Python per il giro automatico", "pythonw", True, "winget install Python.Python.3.14"),
+            ("PowerShell 7", "pwsh", True, "winget install --source winget Microsoft.PowerShell"),
+            ("Python per il giro automatico", "pythonw", True, "winget install --source winget Python.Python.3.14"),
             ("Outlook classico", "outlook", posta, "serve Outlook classico con la casella configurata: il nuovo Outlook non si può leggere"),
             ("IA del giro automatico", "ia", True, "installa Claude Code e fai l'accesso, oppure scegli un'altra IA in Impostazioni"),
-            ("Node.js", "node", teams, "winget install OpenJS.NodeJS.LTS"),
+            ("Node.js", "node", teams, "winget install --source winget OpenJS.NodeJS.LTS"),
             ("playwright-core", "playwright", teams, "npm install --prefix . playwright-core@1.56.1"),
-            ("Microsoft Edge", "edge", teams, "winget install Microsoft.Edge"),
+            ("Microsoft Edge", "edge", teams, "winget install --source winget Microsoft.Edge"),
             ("pywin32", "pywin32", False, "python -m pip install pywin32 (serve per inviare le ore con SAP GUI)"),
-            ("Windows Terminal", "wt", False, "winget install Microsoft.WindowsTerminal (serve per aprire gli agenti)"),
+            ("Windows Terminal", "wt", False, "winget install --source winget Microsoft.WindowsTerminal (serve per aprire gli agenti)"),
             ("Profilo Teams", "accesso_teams", False, "si crea alla prima lettura; se chiede l'accesso: node teams.js login"),
             ("Giro ogni 10 minuti", "pianificazione", False, "pwsh -File installa_pianificazione.ps1 (ultimo passo)")):
         righe.append((nome, bool(presente(chiave)), necessario, rimedio))

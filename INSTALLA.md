@@ -12,7 +12,7 @@ se non lo sa, fermati e fagli chiedere a IT o al referente privacy.
 
 1. **Cartella.** L'app sta in una cartella sua dentro la cartella dei clienti, per esempio `Clienti\_slopper`.
 2. **Requisiti.** `python installa.py controlla` elenca cosa manca e come rimediare. Se manca Python:
-   `winget install Python.Python.3.14`, poi apri un terminale nuovo. Per l'IA verifica anche l'accesso: `claude -p "rispondi ok"`.
+   `winget install --source winget Python.Python.3.14`, poi apri un terminale nuovo. Per l'IA verifica anche l'accesso: `claude -p "rispondi ok"`.
 3. **Configurazione.** Chiedi email aziendale e cartella dei clienti, poi
    `python installa.py configura --email nome@azienda.it --clienti "C:\...\Clienti"`.
    Crea `config.json` e installa la skill. Non sovrascrive ciò che esiste. L'archivio va in `%LOCALAPPDATA%\task-mail`, fuori da OneDrive.
@@ -34,10 +34,11 @@ se non lo sa, fermati e fagli chiedere a IT o al referente privacy.
 
 Senza agente: doppio clic su `SlopperSetup.exe` e si risponde alle domande nel terminale; Invio accetta la risposta proposta.
 Chiede quale IA e quale modello usare (predefinito Claude), trova la casella in Outlook, propone di installare i programmi che
-mancano e fa la prima lettura. L'app va in `%LOCALAPPDATA%\Programs\Slopper`. Non richiede diritti di amministratore, tranne
+mancano e crea l'icona sul desktop. Non legge messaggi: alla prima apertura si va in Impostazioni, «Mail e chat», dove si sceglie
+che cosa leggere, si accede a Teams, si avvia la prima lettura e si attiva il giro automatico. L'app va in `%LOCALAPPDATA%\Programs\Slopper`. Non richiede diritti di amministratore, tranne
 quelli che potrebbero chiedere i programmi mancanti. Il file non ha firma digitale: Windows può avvisare.
 
-Se Slopper c'è già, l'exe lo aggiorna oppure crea un'installazione separata («Slopper 2») con archivio, porta e giro propri.
+Se Slopper c'è già, l'exe lo aggiorna (e completa un'installazione interrotta) oppure crea un'installazione separata («Slopper 2») con archivio, porta e giro propri.
 
 Per creare l'exe: `pwsh -File crea_exe.ps1 -Exe C:\percorso\SlopperSetup.exe`. Contiene solo il programma, mai dati.
 

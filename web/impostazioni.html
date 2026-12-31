@@ -139,7 +139,7 @@ function disegna() {
   else {
     const gruppi = new Map();
     for (const v of imp.voci.filter(v => v.sezione === s)) { const g = v.gruppo || imp.sezioni.find(x => x.id === s).nome; gruppi.set(g, [...(gruppi.get(g) || []), v]); }
-    $("corpo").innerHTML = (s === "prelievo" ? htmlPianificazione() : "") + [...gruppi].map(([g, vv]) => `<section class="card"><h2>${esc(g)}</h2>${vv.map(htmlVoce).join("")}</section>`).join("") +
+    $("corpo").innerHTML = (s === "prelievo" ? htmlLettura() + htmlPianificazione() : "") + [...gruppi].map(([g, vv]) => `<section class="card"><h2>${esc(g)}</h2>${vv.map(htmlVoce).join("")}</section>`).join("") +
       `<div class="nota">Le impostazioni stanno in ${esc(imp.file)}. A ogni salvataggio la versione precedente finisce nella cartella backup.</div>`;
   }
   barra();
@@ -154,6 +154,30 @@ function cambia(v, x, ridisegna) {
   const d = document.querySelector(`[data-voce="${CSS.escape(v.percorso)}"]`); if (d) { d.classList.toggle("cambiata", nuovi.has(v.percorso)); d.querySelector(".err").textContent = ""; }
   barra();
 }
+
+// ---------- accesso a Teams e lettura ----------
+let teams = null, lettura = null;
+function htmlLettura() {
+  const acc = (teams && teams.account) || [""], att = voce("teams/attivo"), usa = !att || att.valore, fermo = nuovi.size ? "disabled" : "";
+  const esito = !teams ? "" : teams.in_corso ? "Completa l'accesso nella finestra di Edge: si chiude da sola." : teams.esito === true ? "Accesso a Teams riuscito." : teams.esito === false ? "Accesso a Teams non completato: riprova." : "";
+  const letto = !lettura ? "" : lettura.in_corso ? "Leggo mail e Teams, può servire qualche minuto." : lettura.fine ? `Ultima lettura ${lettura.fine}: ${lettura.testo}.` : "Non ho ancora letto nulla.";
+  return `<section class="card"><h2>Leggi mail e chat</h2>
+    ${usa ? `<div class="voce"><div><div class="nome">Accesso a Teams</div><div class="nota">Serve la prima volta, o se Teams lo chiede di nuovo.</div></div>
+      <div>${acc.map(a => `<button class="btn" data-teams="${esc(a)}" ${teams && teams.in_corso ? "disabled" : ""}>Accedi a Teams${a ? ": " + esc(a) : ""}</button>`).join(" ")}<div class="nota" role="status">${esc(esito)}</div></div></div>` : ""}
+    <div class="voce"><div><div class="nome">Lettura</div><div class="nota">Prima scegli qui sotto che cosa leggere e salva; controlla anche domini e parole bloccate in <a href="#sicurezza">Sicurezza</a>.</div></div>
+      <div><button class="btn primo" id="leggi" ${lettura && lettura.in_corso ? "disabled" : fermo}>Leggi adesso</button><div class="nota" role="status">${nuovi.size ? "Prima salva le modifiche." : esc(letto)}</div></div></div></section>`;
+}
+async function caricaLettura() {
+  try { [teams, lettura] = await Promise.all([chiedi("accesso-teams"), chiedi("aggiorna")]); } catch (e) { return avviso(e.message, true); }
+  if (sezione() === "prelievo" && !(document.activeElement || document.body).closest("#corpo input, #corpo textarea, #corpo select")) disegna();
+  if (teams.in_corso || lettura.in_corso) setTimeout(caricaLettura, 3000);
+}
+$("corpo").addEventListener("click", async e => {
+  const b = e.target.closest("[data-teams], #leggi"); if (!b) return;
+  b.disabled = true; avviso("");
+  try { b.id === "leggi" ? await chiedi("aggiorna", {}) : await chiedi("accesso-teams", {account: b.dataset.teams}); } catch (x) { avviso(x.message, true); }
+  b.blur(); caricaLettura();
+});
 
 // ---------- frequenza del giro ----------
 function htmlPianificazione() {
@@ -303,7 +327,7 @@ $("rileggi").addEventListener("click", async () => {
 addEventListener("hashchange", () => { if (imp && reg) { disegna(); scrollTo(0, 0); } });
 addEventListener("beforeunload", e => { if (nuovi.size || tipiCambiati()) e.preventDefault(); });
 (async () => {
-  try { [imp, reg] = await Promise.all([chiedi("impostazioni"), chiedi("regole")]); bozza = copia(reg.regole); disegna(); caricaPian(); }
+  try { [imp, reg] = await Promise.all([chiedi("impostazioni"), chiedi("regole")]); bozza = copia(reg.regole); disegna(); caricaPian(); caricaLettura(); }
   catch (e) { $("corpo").innerHTML = ""; avviso(e.message, true); }
 })();
 </script>

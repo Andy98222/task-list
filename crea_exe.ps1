@@ -41,6 +41,10 @@ prepara.ps1=
 "@ | Set-Content "$work\slopper.sed" -Encoding ascii
     Start-Process "$env:WINDIR\System32\iexpress.exe" -ArgumentList '/N', '/Q', "$work\slopper.sed" -Wait
     if (-not (Test-Path "$work\SlopperSetup.exe")) { throw 'IExpress non ha creato il file' }
-    Move-Item "$work\SlopperSetup.exe" $Exe -Force
+    # l'antivirus puo' tenere occupato per qualche secondo il file appena creato
+    for ($i = 1; ; $i++) {
+        try { Copy-Item "$work\SlopperSetup.exe" $Exe -Force; break }
+        catch { if ($i -ge 20) { throw }; Start-Sleep 1 }
+    }
     Get-Item $Exe | Select-Object FullName, Length
-} finally { Remove-Item $work -Recurse -Force }
+} finally { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }

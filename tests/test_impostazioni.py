@@ -361,7 +361,7 @@ class TestServer(BaseImp):
         self.db = os.path.join(self.dir, "task.db")
         self.minuti = 10
         self.srv = server.crea_server(self.db, 0, self.dir, avvia_giro=lambda: self.fail("giro avviato"),
-                                      pianificazione=(lambda: {"minuti": self.minuti}, self.imposta))
+                                      pianificazione=(lambda: {"minuti": self.minuti}, self.imposta), accedi_teams=self.accedi)
         self.porta = self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.addCleanup(self.srv.server_close)
@@ -369,6 +369,10 @@ class TestServer(BaseImp):
         with db.apri(self.db) as con:
             self.a, self.b = (db.nuovo_contesto(con, s, "Alfa", "Titolo " + s, "p")["codice"] for s in "ab")
         self.token = re.search(r'data-token="([^"]{30,})"', self.chiedi("/impostazioni")[1])[1]
+
+    def accedi(self, account):
+        self.accessi = getattr(self, "accessi", []) + [account]
+        return types.SimpleNamespace(poll=lambda: getattr(self, "uscita", None))
 
     def imposta(self, n):
         if n == 1:
@@ -402,7 +406,7 @@ class TestServer(BaseImp):
     def test_un_altro_sito_non_scrive_i_comandi(self):
         v = imp.leggi(self.dir)["versione"]
         corpi = {"/api/impostazioni": {"versione": v, "modifiche": [{"percorso": "terminale", "valore": ["calc", "{lanciatore}"]}]},
-                 "/api/regole": {"regole": avanzamento.REGOLE}, "/api/pianificazione": {"minuti": 99}}
+                 "/api/regole": {"regole": avanzamento.REGOLE}, "/api/pianificazione": {"minuti": 99}, "/api/accesso-teams": {}}
         attacchi = [{"X_Token": None}, {"X_Token": "sbagliato"}, {"X_Token": "è"}, {"Origin": None}, {"Origin": "null"}, {"Origin": "https://esempio.example"},
                     {"Origin": "http://127.0.0.1:1"}, {"Host": "esempio.example:%d" % self.porta}, {"Content_Type": "text/plain"}]
         for u, corpo in corpi.items():
@@ -410,6 +414,7 @@ class TestServer(BaseImp):
                 with self.subTest(u=u, h=h):
                     self.assertEqual(self.scrivi_api(u, corpo, **h)[0], 403)
         self.assertEqual((self.cfg(), self.minuti), (CONF, 10))
+        self.assertFalse(hasattr(self, "accessi"))
 
     def test_un_altro_sito_non_usa_il_resto(self):
         for u in ("/api/contesti", "/api/lavora", "/api/aggiorna", "/api/timesheet/righe"):
@@ -455,6 +460,32 @@ class TestServer(BaseImp):
     def test_pianificazione(self):
         self.assertEqual(self.scrivi_api("/api/pianificazione", {"minuti": 20}), (200, {"minuti": 20}))
         self.assertEqual(self.scrivi_api("/api/pianificazione", {"minuti": 1})[0], 400)
+
+    def test_accesso_a_teams(self):
+        self.assertEqual(self.scrivi_api("/api/accesso-teams", {"account": "altro@example.com"})[0], 400)
+        s, j = self.scrivi_api("/api/accesso-teams", {"account": ""})
+        self.assertEqual((s, j["in_corso"], j["esito"]), (200, True, None))
+        self.scrivi_api("/api/accesso-teams", {"account": ""})
+        self.assertEqual(self.accessi, [""])                                # una finestra sola
+        self.assertEqual(self.scrivi_api("/api/aggiorna", {})[0], 500)      # il profilo di Teams e' occupato
+        self.uscita = 1
+        self.assertIs(json.loads(self.chiedi("/api/accesso-teams")[1])["esito"], False)
+
+    def test_prima_apertura_sulle_impostazioni(self):
+        vuota = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, vuota, True)
+        with open(os.path.join(vuota, "config.json"), "w", encoding="utf-8") as f:
+            json.dump(dict(CONF, cartella_dati=vuota), f)
+
+        def giro(ok):
+            with db.apri(db.percorso(vuota)) as con:
+                db.scrivi_stato(con, "ultimo_giro", json.dumps({"fine": "2026-01-01 10:00", "ok": ok}))
+        self.assertTrue(server.indirizzo(vuota).endswith("/impostazioni#prelievo"))
+        giro(False)                                                         # la prima lettura non riuscita non conta
+        self.assertTrue(server.indirizzo(vuota).endswith("/impostazioni#prelievo"))
+        with db.apri(db.percorso(vuota)) as con:
+            db.nuovo_contesto(con, "a", "Alfa", "Titolo", "p")
+        self.assertTrue(server.indirizzo(vuota).endswith("/"))
 
     def test_task_dalla_pagina(self):
         s, j = self.scrivi_api("/api/contesti", {"codice": self.b, "tipo": "trasporto", "stato_attuale": "In corso", "in_attesa_di": "Lucia", "padre": self.a})

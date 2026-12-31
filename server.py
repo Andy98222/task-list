@@ -8,6 +8,7 @@ import json
 import mimetypes
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -20,6 +21,7 @@ import attachments
 import avanzamento
 import db
 import dispatcher
+import fonti
 import ia
 import impostazioni
 import invio
@@ -33,7 +35,7 @@ PORTA = impostazioni.PORTA               # predefinita
 PAGINE = {(): "index.html", ("index.html",): "index.html", ("timesheet",): "timesheet.html", ("statistiche",): "statistiche.html",
           ("impostazioni",): "impostazioni.html"}
 RISORSE = {"stile.css": "text/css; charset=utf-8", "comune.js": "text/javascript; charset=utf-8"}
-PROTETTE = ("/api/impostazioni", "/api/regole", "/api/pianificazione", "/api/invio/ore", "/api/invio/spese")
+PROTETTE = ("/api/impostazioni", "/api/regole", "/api/pianificazione", "/api/accesso-teams", "/api/invio/ore", "/api/invio/spese")
 MAX_CORPO = 5_000_000
 
 
@@ -79,8 +81,17 @@ def _avvia_giro():
                             creationflags=ia.NO_WINDOW)
 
 
+def _accedi_teams(account=""):
+    """Edge visibile sul profilo di Slopper: l'accesso lo completa l'utente."""
+    node = shutil.which("node")
+    if not node:
+        raise ValueError("manca Node.js: rilancia l'installazione")
+    return subprocess.Popen([node, os.path.join(CARTELLA, "teams.js"), "login"] + (["--account", account] if account else []),
+                            cwd=CARTELLA, creationflags=ia.NO_WINDOW)
+
+
 def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_giro, pianificazione=None, manda=invio.esegui,
-                organizza_ore=organizza.apri):
+                organizza_ore=organizza.apri, accedi_teams=_accedi_teams):
     """pianificazione: (leggi, imposta) dell'attivita' di Windows; i test ne passano una finta, come `manda` che scrive in SAP
     e `organizza_ore` che apre l'agente del timesheet."""
     leggi_pian, imposta_pian = pianificazione or (impostazioni.leggi_pianificazione, impostazioni.imposta_pianificazione)
@@ -90,12 +101,18 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
     dbpath = dbpath or db.percorso(cartella)
     radice_all = os.path.realpath(os.path.join(cartella, "allegati"))
 
-    avviato, uno_alla_volta = [], threading.Lock()
+    avviato, accesso, uno_alla_volta = [], [], threading.Lock()
 
     def stato_giro():
         s = aggiorna.stato_giro(cartella)
         # appena avviato il processo non ha ancora preso il turno: conta anche se e' vivo
         return dict(s, in_corso=s["in_corso"] or bool(avviato and avviato[-1].poll() is None))
+
+    def stato_accesso():
+        """esito: None finche' non e' finito, poi True o False."""
+        codice = accesso[-1].poll() if accesso else None
+        return {"in_corso": bool(accesso) and codice is None, "esito": None if codice is None else codice == 0,
+                "account": fonti.accounts(ia.config(cartella))}
 
     class H(BaseHTTPRequestHandler):
         def _invia(self, codice, b, tipo, scarica=False, csp="frame-ancestors 'none'"):
@@ -172,6 +189,8 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
                         return self._json(200, self._regole(con))
                 if parti == ["api", "pianificazione"]:
                     return self._json(200, leggi_pian())
+                if parti == ["api", "accesso-teams"]:
+                    return self._json(200, stato_accesso())
                 if parti == ["api", "timesheet"]:
                     m = urllib.parse.parse_qs(u.query).get("mese", [dt.date.today().strftime("%Y-%m")])[0]
                     with db.apri(dbpath) as con:
@@ -227,6 +246,8 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
             if urllib.parse.urlparse(self.path).path == "/api/aggiorna":
                 try:
                     with uno_alla_volta:
+                        if stato_accesso()["in_corso"]:
+                            raise RuntimeError("prima completa l'accesso a Teams nella finestra di Edge")
                         if not stato_giro()["in_corso"]:
                             avviato[:] = [avvia_giro()]
                     return self._json(200, stato_giro())
@@ -307,6 +328,16 @@ def crea_server(dbpath=None, porta=PORTA, cartella=CARTELLA, avvia_giro=_avvia_g
                         copia = impostazioni.copia_prima(cartella, "regole", prima)
                         ris = self._regole(con)
                     return self._json(200, dict(ris, salvato={"copia": copia}))
+                if cosa == "accesso-teams":
+                    account = str(body.get("account") or "").lower()
+                    if account not in fonti.accounts(ia.config(cartella)):
+                        raise ValueError("account non presente nelle impostazioni")
+                    with uno_alla_volta:
+                        if stato_giro()["in_corso"]:
+                            raise ValueError("lettura in corso: riprova quando è finita")
+                        if not stato_accesso()["in_corso"]:
+                            accesso[:] = [accedi_teams(account)]
+                    return self._json(200, stato_accesso())
                 imposta_pian(body.get("minuti"))
                 return self._json(200, leggi_pian())
             except db.InUso as e:
@@ -461,11 +492,19 @@ def _ferma_server():
     subprocess.run(["powershell", "-NoProfile", "-Command", ps], timeout=30)
 
 
+def indirizzo(cartella=CARTELLA):
+    """Quello che apre slopper.bat: finche' nessuna lettura e' riuscita e non ci sono task, le scelte su mail e chat."""
+    giro = aggiorna.stato_giro(cartella)
+    with db.apri(db.percorso(cartella)) as con:
+        usato = giro["fine"] and giro["ok"] or con.execute("SELECT 1 FROM contesti LIMIT 1").fetchone()
+    return "http://127.0.0.1:%d/%s" % (porta(cartella), "" if usato else "impostazioni#prelievo")
+
+
 if __name__ == "__main__":
     if "--assicura" in sys.argv:
         sys.exit(assicura())
     if "--indirizzo" in sys.argv:        # per slopper.bat
-        print("http://127.0.0.1:%d/" % porta())
+        print(indirizzo())
         sys.exit(0)
     _porta = porta()
     _server = crea_server(porta=_porta)

@@ -289,7 +289,7 @@ function disegna() {
       <td class="chk"><input type="checkbox" data-cod="${cod}" aria-label="Fatto: ${esc(d.titolo)}" title="Fatto" ${d.stato === "completato" ? "checked" : ""}></td>
       <td class="fine">${esc(d.data_completamento)}</td>
     </tr>${ap ? `<tr class="dett${cl}"><td colspan="9"><div class="apre"><div><div data-det="${cod}">${htmlDettaglio(d)}</div></div></div></td></tr>` : ""}`; }).join("") ||
-    '<tr><td colspan="9" class="nota">Nessun task con questi filtri</td></tr>';
+    `<tr><td colspan="9" class="nota">${dati.length ? "Nessun task con questi filtri" : 'Ancora nessun task. Scegli che cosa leggere in <a href="/impostazioni#prelievo">Impostazioni</a>, poi avvia la lettura.'}</td></tr>`;
   document.querySelector("table").classList.toggle("senza-fine", !vis.some(d => d.data_completamento));
   $("conta").textContent = `${vis.length} di ${dati.length} contesti`;
   document.querySelectorAll("th").forEach(th => {

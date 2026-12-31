@@ -20,7 +20,9 @@ try {
     if (-not $python) {
         $answer = Read-Host 'Slopper usa Python, che su questo PC manca. Lo installo adesso? [S/n]'
         if ($answer -match '^\s*n') { throw 'Senza Python non si puo'' continuare. Nulla e'' stato modificato.' }
-        winget install -e --id Python.Python.3.14 --scope user --accept-source-agreements --accept-package-agreements
+        if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { throw 'Su questo PC manca winget (App Installer di Microsoft). Installalo, oppure installa Python da python.org, e rilancia SlopperSetup.' }
+        # solo la fonte winget: se lo Store non risponde, senza --source l'installazione si ferma
+        winget install -e --id Python.Python.3.14 --source winget --scope user --accept-source-agreements --accept-package-agreements
         $python = Find-Python
         if (-not $python) { throw 'Python non e'' stato installato. Installalo da python.org e rilancia SlopperSetup.' }
     }
@@ -32,7 +34,10 @@ try {
     }
     $env:PATH = "$dir;$env:PATH"
     $program = Join-Path $PSScriptRoot 'programma'
-    Expand-Archive (Join-Path $PSScriptRoot 'programma.zip') $program -Force
+    # non Expand-Archive: se manca la sua traduzione nella lingua di Windows, con ErrorActionPreference Stop si ferma
+    if (Test-Path $program) { Remove-Item $program -Recurse -Force }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $PSScriptRoot 'programma.zip'), $program)
     & $python (Join-Path $program 'wizard.py')
 } catch {
     Write-Host "`n$($_.Exception.Message)" -ForegroundColor Yellow

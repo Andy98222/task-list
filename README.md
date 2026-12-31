@@ -78,8 +78,9 @@ o per i clienti con un nome diverso, si usa la sezione `clienti` di `config.json
 ### Con SlopperSetup.exe
 
 Un solo file, da terminale: propone una risposta per ogni domanda e Invio la accetta. Chiede quale IA e quale modello usare
-(predefinito Claude), trova la casella in Outlook, propone di installare i programmi che mancano, fa la prima lettura e crea il
-collegamento sul desktop. Installa in `%LOCALAPPDATA%\Programs\Slopper`. Se Slopper c'è già, lo aggiorna senza toccare dati e
+(predefinito Claude), trova la casella in Outlook, propone di installare i programmi che mancano e crea il
+collegamento sul desktop. Non legge messaggi: alla prima apertura si sceglie che cosa leggere in *Impostazioni*, «Mail e chat», e da
+lì si accede a Teams e si avvia la prima lettura. Rilanciarlo completa un'installazione interrotta. Installa in `%LOCALAPPDATA%\Programs\Slopper`. Se Slopper c'è già, lo aggiorna senza toccare dati e
 impostazioni, oppure crea un'installazione separata con archivio, porta e giro propri.
 
 L'exe si crea da questa cartella con strumenti già presenti in Windows e contiene solo il programma:
